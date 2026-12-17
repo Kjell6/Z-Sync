@@ -4,6 +4,7 @@ import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceResponse
 import de.kjell.zencompanion.data.BlockCategory
+import de.kjell.zencompanion.data.BlockResourceType
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.CookieBannerMode
@@ -74,7 +75,11 @@ class PageBlocker(
     }
 
     /** True when the request should get an empty response instead. */
-    fun shouldBlock(url: Uri, isMainFrame: Boolean): Boolean {
+    fun shouldBlock(
+        url: Uri,
+        isMainFrame: Boolean,
+        headers: Map<String, String> = emptyMap(),
+    ): Boolean {
         if (isMainFrame) {
             pageStarted(url.toString())
             return false
@@ -84,9 +89,11 @@ class PageBlocker(
         if (scheme != "http" && scheme != "https") return false
         val host = url.host ?: return false
         val document = documents.get()
-        ContentBlocking.blockedCategory(host, pageHost, settings) ?: return false
+        val urlString = url.toString()
+        val resourceType = BlockResourceType.infer(urlString, headers)
+        ContentBlocking.blockedCategory(host, pageHost, settings, resourceType, urlString) ?: return false
         // A request from the previous document is still blocked, not counted.
-        if (document == documents.get() && blocked.add(url.toString())) onBlockedCountChange(document, blocked.size)
+        if (document == documents.get() && blocked.add(urlString)) onBlockedCountChange(document, blocked.size)
         return true
     }
 
@@ -119,12 +126,21 @@ class PageBlocker(
         if (originalPage != null) return "[]"
         return ContentBlocking.cosmeticCSS(frameHost, pageHost, settings)
     }
+
+    /** Procedural cosmetic rules and scriptlets for a frame, as JSON or empty string. */
+    fun cosmeticRuntime(frameHost: String?): String {
+        if (originalPage != null) return ""
+        return ContentBlocking.cosmeticRuntime(frameHost, pageHost, settings)
+    }
 }
 
 /** The page's element-hiding rules, asked by [COSMETIC_SCRIPT] per document. */
 internal class CosmeticBridge(private val blocker: PageBlocker) {
     @JavascriptInterface
     fun css(host: String?): String = blocker.cosmeticCSS(host)
+
+    @JavascriptInterface
+    fun runtime(host: String?): String = blocker.cosmeticRuntime(host)
 }
 
 /**
@@ -217,6 +233,10 @@ internal val COSMETIC_SCRIPT = """
             window.__zenCosmeticAsking = false;
             return;
           }
+          // The lists are read now: a document that opened before them gets
+          // its procedural rules and scriptlets late rather than never. Hooks
+          // still catch later calls; script that already ran stays as it was.
+          runRuntime();
           var chunks = null;
           try { chunks = JSON.parse(raw); } catch (e) { return; }
           if (!chunks || !chunks.length) {
@@ -228,6 +248,138 @@ internal val COSMETIC_SCRIPT = """
           var result = insert(chunks);
           if (result !== null) settle(result);
         }
+        function runRuntime() {
+          if (window.__taraRuntimeApplied) return;
+          var raw = '';
+          try { raw = ZenCosmetic.runtime(location.hostname || ''); } catch (e) { return; }
+          // Empty: no rules for this frame. "loading": ask() calls again.
+          if (!raw || raw === 'loading') return;
+          var cfg = null;
+          try { cfg = JSON.parse(raw); } catch (e) { return; }
+          if (!cfg) return;
+          Object.defineProperty(window, '__taraRuntimeApplied', { value: true });
+          var S = cfg.s || [], P = cfg.p || [];
+          function toVal(v) {
+            if (v === 'true') return true; if (v === 'false') return false; if (v === 'null') return null;
+            if (v === 'undefined' || v === '') return undefined; if (v === 'noopFunc') return function () {};
+            if (v === 'trueFunc') return function () { return true; }; if (v === 'falseFunc') return function () { return false; };
+            if (v === 'emptyObj') return {}; if (v === 'emptyArr') return [];
+            if (v === "''" || v === '""') return '';
+            var n = Number(v); return isNaN(n) ? v : n;
+          }
+          function setPath(root, path, desc) {
+            var parts = path.split('.'), cur = root;
+            for (var i = 0; i < parts.length - 1; i++) {
+              var k = parts[i]; if (!cur || typeof cur !== 'object') return;
+              if (!(k in cur)) cur[k] = {}; cur = cur[k];
+            }
+            if (cur && typeof cur === 'object') Object.defineProperty(cur, parts[parts.length - 1], desc);
+          }
+          function toRe(s) {
+            if (!s) return null;
+            if (s.length > 2 && s[0] === '/' && s[s.length - 1] === '/') { try { return new RegExp(s.slice(1, -1)); } catch (e) { return null; } }
+            return s;
+          }
+          function matchStr(text, needle) {
+            if (!needle) return true;
+            return needle instanceof RegExp ? needle.test(text) : String(text).indexOf(needle) !== -1;
+          }
+          function pruneObj(obj, paths) {
+            if (!obj || typeof obj !== 'object') return obj;
+            for (var i = 0; i < paths.length; i++) {
+              var parts = paths[i].split('.'), cur = obj;
+              for (var j = 0; j < parts.length - 1 && cur && typeof cur === 'object'; j++) cur = cur[parts[j]];
+              if (cur && typeof cur === 'object') delete cur[parts[parts.length - 1]];
+            }
+            return obj;
+          }
+          for (var i = 0; i < S.length; i++) {
+            (function (r) {
+            var n = r.n, a = r.a || [];
+            try {
+              if (n === 'set-constant' && a[0]) {
+                var val = toVal(a[1] || '');
+                setPath(window, a[0], { get: function () { return val; }, set: function () {}, configurable: true });
+              } else if (n === 'abort-on-property-read' && a[0]) {
+                var magic = 'tara_abort_' + Math.random();
+                setPath(window, a[0], { get: function () { throw new ReferenceError(magic); }, set: function () {}, configurable: true });
+              } else if (n === 'abort-on-property-write' && a[0]) {
+                var magicW = 'tara_abort_' + Math.random();
+                setPath(window, a[0], { get: function () { return undefined; }, set: function () { throw new ReferenceError(magicW); }, configurable: true });
+              } else if (n === 'abort-current-inline-script' && a[0]) {
+                var needle = toRe(a[1]);
+                setPath(window, a[0], { get: function () {
+                  var cs = document.currentScript;
+                  if (cs && !cs.src && matchStr(cs.textContent || '', needle)) throw new ReferenceError('tara_acis');
+                  return undefined;
+                }, set: function () {}, configurable: true });
+              } else if (n === 'no-settimeout-if' || n === 'no-setinterval-if') {
+                var fnName = n === 'no-settimeout-if' ? 'setTimeout' : 'setInterval';
+                var orig = window[fnName], nd = toRe(a[0]), dl = a[1] ? Number(a[1]) : null;
+                window[fnName] = function (cb, ms) {
+                  var s = typeof cb === 'function' ? cb.toString() : String(cb);
+                  if (matchStr(s, nd) && (dl === null || Number(ms) === dl)) return 0;
+                  return orig.apply(this, arguments);
+                };
+              } else if (n === 'json-prune' && a[0]) {
+                var paths = a[0].split(/\s+/).filter(Boolean);
+                var origParse = JSON.parse;
+                JSON.parse = function () { return pruneObj(origParse.apply(this, arguments), paths); };
+                if (window.Response && Response.prototype.json) {
+                  var origJson = Response.prototype.json;
+                  Response.prototype.json = function () { return origJson.apply(this, arguments).then(function (d) { return pruneObj(d, paths); }); };
+                }
+              } else if (n === 'nobab') {
+                var noop = function () {};
+                window.BlockAdBlock = window.FuckAdBlock = function () { this.on = this.onDetected = this.onNotDetected = this.check = this.setOption = noop; };
+                window.blockAdBlock = window.fuckAdBlock = new window.BlockAdBlock();
+              }
+            } catch (e) {}
+            })(S[i]);
+          }
+          var attrRules = S.filter(function (x) { return (x.n === 'remove-attr' || x.n === 'remove-class') && x.a && x.a[0]; });
+          if (P.length || attrRules.length) {
+            var compiled = P.map(function (r) { return { s: r.s, t: r.t ? toRe(r.t) : null, u: r.u || null, st: r.st || null }; });
+            function applyAll() {
+              for (var i = 0; i < compiled.length; i++) {
+                var r = compiled[i], els;
+                try { els = document.querySelectorAll(r.s); } catch (e) { continue; }
+                for (var j = 0; j < els.length; j++) {
+                  var el = els[j];
+                  if (r.t && !matchStr(el.textContent || '', r.t)) continue;
+                  var target = el;
+                  if (r.u) {
+                    var steps = parseInt(r.u, 10);
+                    if (!isNaN(steps) && String(steps) === r.u) {
+                      for (var k = 0; k < steps && target; k++) target = target.parentElement;
+                    } else {
+                      try { target = el.closest(r.u); } catch (e) { target = null; }
+                    }
+                  }
+                  if (!target) continue;
+                  if (r.st) { target.style.cssText += ';' + r.st; }
+                  else { target.style.setProperty('display', 'none', 'important'); }
+                }
+              }
+              for (var m = 0; m < attrRules.length; m++) {
+                var ar = attrRules[m], names = ar.a[0].split('|'), sel = ar.a[1] || '*', nodes;
+                try { nodes = document.querySelectorAll(sel); } catch (e) { continue; }
+                for (var p = 0; p < nodes.length; p++) {
+                  for (var q = 0; q < names.length; q++) {
+                    if (ar.n === 'remove-attr') nodes[p].removeAttribute(names[q]);
+                    else nodes[p].classList.remove(names[q]);
+                  }
+                }
+              }
+            }
+            var timer = null;
+            function schedule() { if (!timer) timer = setTimeout(function () { timer = null; applyAll(); }, 150); }
+            if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', applyAll, { once: true }); }
+            else { applyAll(); }
+            new MutationObserver(schedule).observe(document.documentElement || document, { childList: true, subtree: true });
+          }
+        }
+        runRuntime();
         ask();
       } catch (e) {}
     })()

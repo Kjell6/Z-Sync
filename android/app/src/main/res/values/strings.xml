@@ -428,6 +428,8 @@
     <string name="blocking_cosmetic">Hide ad spaces</string>
     <string name="blocking_cosmetic_detail">Hides the empty boxes left where ads were blocked.</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
+    <string name="blocking_regional">Regional filters</string>
+    <string name="blocking_regional_footer">Block ads on sites in these languages. Turn on the languages you read.</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
 
     <!-- Page requests -->

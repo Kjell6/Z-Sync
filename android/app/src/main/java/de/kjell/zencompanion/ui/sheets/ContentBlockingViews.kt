@@ -1,18 +1,24 @@
 package de.kjell.zencompanion.ui.sheets
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -24,14 +30,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.CookieBannerMode
+import de.kjell.zencompanion.data.FilterList
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
+import de.kjell.zencompanion.ui.theme.ZenType
 
 internal val BlockCategory.icon: ImageVector
     get() = when (this) {
@@ -99,7 +108,7 @@ private fun CookieModeRow(mode: CookieBannerMode, onChange: (CookieBannerMode) -
 
 /** "Content blocking" in Settings: the switches for every site. */
 @Composable
-internal fun SettingsContentBlockingBody() {
+internal fun SettingsContentBlockingBody(onOpenRegionalFilters: () -> Unit) {
     val settings by ContentBlocking.settings.collectAsState()
     ZenListGroup {
         for (category in listOf(BlockCategory.ADS, BlockCategory.TRACKERS)) {
@@ -120,6 +129,46 @@ internal fun SettingsContentBlockingBody() {
             checked = settings.cosmetic,
             onCheckedChange = { ContentBlocking.update(settings.copy(cosmetic = it)) },
             enabled = settings.ads,
+        )
+        // Only a chevron on the right: what is on shows on the page itself.
+        ZenListItem(
+            headline = stringResource(R.string.blocking_regional),
+            supportingText = if (settings.ads) null else stringResource(R.string.blocking_off_in_settings),
+            onClick = onOpenRegionalFilters,
+            enabled = settings.ads,
+            leadingContent = { Icon(Icons.Outlined.Language, contentDescription = null) },
+            trailingContent = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+        )
+    }
+}
+
+/** The "Regional filters" page: one switch per language, off while ad blocking is off. */
+@Composable
+internal fun SettingsRegionalFiltersBody() {
+    val settings by ContentBlocking.settings.collectAsState()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ZenListGroup {
+            for (list in FilterList.regional) {
+                ZenSwitchListItem(
+                    headline = list.title ?: list.id,
+                    icon = Icons.Outlined.Language,
+                    checked = list.id in settings.enabledRegionalLists,
+                    onCheckedChange = { ContentBlocking.update(settings.withRegionalList(list.id, it)) },
+                    enabled = settings.ads,
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.blocking_regional_footer),
+            style = ZenType.rounded(12, FontWeight.Normal),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
     }
 }

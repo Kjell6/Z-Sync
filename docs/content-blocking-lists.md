@@ -1,12 +1,37 @@
 # Content-blocking lists
 
-The mini-browser's ad and tracker blocking is built from four EasyList-format
-filter lists. Request blocking uses the domain rules (`||domain^`, with the
-exceptions that undo them). "Hide ad spaces" additionally uses EasyList's plain
-`##` element-hiding selectors and `#@#` exceptions; procedural rules and
-scriptlets stay skipped. Everything else in a list is skipped. Which lists the
-app knows about is the table at the top of `ContentBlocking.swift` (iOS) and
-`ContentBlocking.kt` (Android) — one line per list.
+The mini-browser's ad and tracker blocking is built from eleven EasyList-format
+filter lists: six that are always used, and five regional lists. Request
+blocking uses domain rules (`||domain^`), URL and path rules (`||domain/path*`,
+`/pagead/js/`, `|https://…`, with `*` and `^`), the options `$script`, `$image`,
+`$stylesheet`, `$xmlhttprequest`, `$subdocument`, `$media`, `$font`, `$ping`,
+`$other` (and `~type`), `$third-party` / `$~third-party` and `$domain=`, and the
+`@@` exceptions that undo them. "Hide ad spaces" additionally uses the `##`
+element-hiding selectors (including `:has()` and negated domains such as
+`~site.example##.ad`), the procedural operators `:has-text()`, `:upward()` and
+`:style()`, and ten uBlock Origin / AdGuard scriptlets (`set-constant`,
+`abort-on-property-read`, `abort-on-property-write`,
+`abort-current-inline-script`, `no-settimeout-if`, `no-setinterval-if`,
+`remove-attr`, `remove-class`, `json-prune`, `nobab`), each with the `#@#`
+exceptions that cancel it. Procedural rules and scriptlets apply only on the
+domains a rule names.
+
+Skipped: raw `/regex/` rules, `$redirect`, `$csp`, `$removeparam` and other
+options the apps cannot apply, HTML filters, `:xpath()`, `:matches-css()` and
+the other procedural operators, and every scriptlet not in the list above.
+
+What "Hide ad spaces" can do therefore goes beyond hiding: a scriptlet runs in
+the page and can replace a page property, stop a timer or drop fields from a
+JSON answer, on the sites the list names. That is how uBlock Origin and AdGuard
+work too; the lists come from the projects named below.
+
+The regional lists are off unless the phone has their language among its
+preferred languages, and can be turned on or off on Settings → Privacy &
+Blocking → Regional filters.
+
+Which lists the app knows about is the table at the top of
+`ContentBlocking.swift` (iOS) and `ContentBlocking.kt` (Android) — one line per
+list.
 
 A list is either **bundled** (shipped inside the app and refreshed daily) or
 **runtime-only** (never shipped; downloaded on first use and then refreshed
@@ -19,6 +44,9 @@ each one comes from and under which license.
 | EasyPrivacy | Trackers | Bundled, refreshed daily | GPL-3.0 or later, and CC BY-SA 3.0 or later |
 | Peter Lowe's list | Ads | Runtime-only, refreshed daily | McRae GPL |
 | HaGeZi Multi LIGHT (DNS) | Ads | Runtime-only, refreshed daily | GPL-3.0 |
+| AdGuard Mobile Ads | Ads | Runtime-only, refreshed daily | GPL-3.0 |
+| uBlock filters | Ads | Runtime-only, refreshed daily | GPL-3.0 |
+| Regional lists (EasyList Germany, Liste FR, EasyList Spanish, EasyList China, RU AdList) | Ads | Optional (on for the phone's languages), runtime-only, refreshed daily when on | GPL-3.0 / CC BY-SA 3.0 |
 
 ## EasyList and EasyPrivacy
 

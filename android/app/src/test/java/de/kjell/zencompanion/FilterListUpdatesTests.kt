@@ -76,30 +76,37 @@ class FilterListUpdatesTests {
     @Test
     fun theListTableNamesEachListOnce() {
         assertEquals(
-            listOf("easylist", "easyprivacy", "peterlowe", "hagezi-light"),
+            listOf(
+                "easylist", "easyprivacy", "peterlowe", "hagezi-light", "adguard-mobile", "ublock-filters",
+                "easylist-de", "easylist-fr", "easylist-es", "easylist-cn", "ruadlist",
+            ),
             FilterList.all.map { it.id },
         )
         assertEquals(FilterList.all.size, FilterList.all.map { it.id }.toSet().size)
-        assertEquals(
-            listOf(BlockCategory.ADS, BlockCategory.TRACKERS, BlockCategory.ADS, BlockCategory.ADS),
-            FilterList.all.map { it.category },
-        )
         FilterList.all.forEach { list ->
             assertTrue(list.url.startsWith("https://"))
             assertEquals("${list.id}.txt", list.fileName)
         }
-        // The two new lists are fetched at runtime only, never shipped.
         assertEquals(listOf("easylist", "easyprivacy"), FilterList.all.filterNot { it.isRuntimeOnly }.map { it.id })
-        assertEquals(listOf("peterlowe", "hagezi-light"), FilterList.all.filter { it.isRuntimeOnly }.map { it.id })
+        assertEquals(listOf("easylist-de", "easylist-fr", "easylist-es", "easylist-cn", "ruadlist"), FilterList.regional.map { it.id })
+        assertTrue(FilterList.regional.all { it.isOptional && it.isRuntimeOnly })
         assertEquals("easylist.txt", FilterList.byId.getValue("easylist").assetName)
         assertNull(FilterList.byId.getValue("peterlowe").assetName)
+    }
+
+    @Test
+    fun acceptsAdGuardAndUBlockHeaders() {
+        val rules = (1..120).joinToString("\n") { "||ad$it.example^" }
+        assertTrue(FilterListUpdates.accept("! Title: AdGuard Mobile Ads filter\n$rules", minRules = 100) != null)
+        assertTrue(FilterListUpdates.accept("[uBlock Origin 1.0]\n! Title: RU AdList\n$rules", minRules = 100) != null)
+        assertNull(FilterListUpdates.accept("<html>Not a list</html>\n$rules", minRules = 100))
     }
 
     /** One category can hold several lists; each has its own row in the table. */
     @Test
     fun severalListsShareOneCategory() {
-        val ads = FilterList.all.filter { it.category == BlockCategory.ADS }.map { it.id }
-        assertEquals(listOf("easylist", "peterlowe", "hagezi-light"), ads)
+        val coreAds = FilterList.all.filter { it.category == BlockCategory.ADS && !it.isOptional }.map { it.id }
+        assertEquals(listOf("easylist", "peterlowe", "hagezi-light", "adguard-mobile", "ublock-filters"), coreAds)
         assertEquals(FilterList.all.size, FilterList.byId.size)
     }
 }

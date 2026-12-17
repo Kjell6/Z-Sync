@@ -52,6 +52,9 @@ private struct BlockingSwitches: View {
     var cosmeticOn = true
     var cosmeticEnabled = true
     var onCosmeticChange: (Bool) -> Void = { _ in }
+    /// A last row under the switches, in the same card: Settings puts the
+    /// link to the regional filters there.
+    var footerRow: AnyView? = nil
     /// Row ink. Inside the browser menu the rows sit on the panel's glass and
     /// follow the menu's own `Color.primary`; every other surface uses the
     /// app's own ink.
@@ -83,6 +86,10 @@ private struct BlockingSwitches: View {
             if showsCosmetic {
                 divider
                 cosmeticRow
+            }
+            if let footerRow {
+                divider
+                footerRow
             }
         }
         // A grouped page gets the borderless card; the browser menu keeps the
@@ -159,25 +166,88 @@ private struct BlockingSwitches: View {
 
 /// The body of the "Content blocking" settings page: the switches for every
 /// site and what feeds them. The page title names it, so no header here.
-struct ContentBlockingSettingsView: View {
+/// `regionalFilters` is the page the "Regional filters" row opens; the
+/// settings sheet owns the page frame.
+struct ContentBlockingSettingsView<RegionalPage: View>: View {
+    let scheme: ColorScheme
+    @ViewBuilder var regionalFilters: () -> RegionalPage
+    private var blocker: ContentBlocker { .shared }
+
+    var body: some View {
+        BlockingSwitches(
+            scheme: scheme,
+            isOn: { blocker.settings.isOn($0) },
+            onChange: { category, on in blocker.update(blocker.settings.with(category, on: on)) },
+            showsCookieModePicker: true,
+            cookieMode: blocker.settings.cookieBannerMode,
+            onCookieModeChange: { blocker.update(blocker.settings.withCookieBannerMode($0)) },
+            showsCosmetic: true,
+            cosmeticOn: blocker.settings.cosmetic,
+            cosmeticEnabled: blocker.settings.ads,
+            onCosmeticChange: { blocker.update(blocker.settings.withCosmetic(on: $0)) },
+            footerRow: AnyView(regionalRow),
+            fill: Palette.cell(scheme)
+        )
+    }
+
+    /// Only a chevron on the right: what is on shows on the page itself.
+    private var regionalRow: some View {
+        NavigationLink {
+            regionalFilters()
+        } label: {
+            ListRow(
+                title: Text("blocking.regional"),
+                systemImage: "globe",
+                subtitle: blocker.settings.ads ? nil : Text("blocking.off_in_settings"),
+                tint: Palette.ink(scheme),
+                secondary: Palette.ink(scheme).opacity(0.5)
+            ) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.3))
+            }
+        }
+        .buttonStyle(PressedButtonStyle())
+        .disabled(!blocker.settings.ads)
+    }
+}
+
+/// The switches of the "Regional filters" page: one per language, in a card,
+/// with the line that says what they do. Off while ad blocking is off.
+struct RegionalFiltersList: View {
     let scheme: ColorScheme
     private var blocker: ContentBlocker { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BlockingSwitches(
-                scheme: scheme,
-                isOn: { blocker.settings.isOn($0) },
-                onChange: { category, on in blocker.update(blocker.settings.with(category, on: on)) },
-                showsCookieModePicker: true,
-                cookieMode: blocker.settings.cookieBannerMode,
-                onCookieModeChange: { blocker.update(blocker.settings.withCookieBannerMode($0)) },
-                showsCosmetic: true,
-                cosmeticOn: blocker.settings.cosmetic,
-                cosmeticEnabled: blocker.settings.ads,
-                onCosmeticChange: { blocker.update(blocker.settings.withCosmetic(on: $0)) },
-                fill: Palette.cell(scheme)
-            )
+            VStack(spacing: 0) {
+                ForEach(Array(FilterList.regional.enumerated()), id: \.element.id) { index, list in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Palette.separator(scheme))
+                            .frame(height: 0.5)
+                            .padding(.leading, ListRowMetrics.hairlineLeading)
+                    }
+                    ListToggleRow(
+                        title: Text(verbatim: list.title ?? list.id),
+                        systemImage: "globe",
+                        tint: Palette.ink(scheme),
+                        secondary: Palette.ink(scheme).opacity(0.5),
+                        isOn: Binding(
+                            get: { blocker.settings.enabledRegionalLists.contains(list.id) },
+                            set: { blocker.update(blocker.settings.withRegionalList(list.id, on: $0)) }
+                        )
+                    )
+                    .disabled(!blocker.settings.ads)
+                }
+            }
+            .groupedCard(scheme, fill: Palette.cell(scheme))
+
+            Text("blocking.regional.footer")
+                .zenFont(12, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
         }
     }
 }

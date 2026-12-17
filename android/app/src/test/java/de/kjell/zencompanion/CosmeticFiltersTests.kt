@@ -54,6 +54,7 @@ class CosmeticFiltersTests {
                 ".good:not(.bad)",
                 ".quote[title='x]y']",
                 """[data-placement="rail:style"]""",
+                ".ext:has(.inner)",
             ),
             filters.generic,
         )
@@ -70,7 +71,7 @@ class CosmeticFiltersTests {
     @Test
     fun skipsProceduralExtendedAndUnbalancedRules() {
         for (selector in listOf(
-            ".filter:has-text(Ad)", ".ext:has(.inner)", ".xpath:-abp-contains(Ad)",
+            ".filter:has-text(Ad)", ".xpath:-abp-contains(Ad)",
             ".procedural", ".styled", "//scriptlet()", ".procedural-exception",
             "script:has-text(ad)", "^script", ".braces", "div[unbalanced", ".back\\slash",
             ".x:style(color:red)",
@@ -84,11 +85,16 @@ class CosmeticFiltersTests {
     }
 
     @Test
-    fun negatedDomainSkipsTheWholeRule() {
-        assertFalse("skip.example", filters.byDomain.containsKey("skip.example"))
-        assertFalse(filters.byDomain.values.any { it.contains(".negated") })
-        // Other domain rules in the sample are kept.
-        assertTrue(filters.byDomain.isNotEmpty())
+    fun negatedDomainAppliesEverywhereExceptExcludedSite() {
+        assertEquals(setOf("skip.example"), filters.genericExcluded[".negated"])
+        assertTrue(".negated" in filters.selectors("other.example"))
+        assertFalse(".negated" in filters.selectors("skip.example"))
+        assertFalse(".negated" in filters.selectors("sub.skip.example"))
+
+        val mixed = CosmeticFilters.parse(listOf("example.com,~sub.example.com##.mixed\n"))
+        assertEquals(listOf(".mixed"), mixed.selectors("example.com"))
+        assertEquals(listOf(".mixed"), mixed.selectors("other.example.com"))
+        assertEquals(emptyList<String>(), mixed.selectors("sub.example.com"))
     }
 
     @Test
@@ -105,17 +111,17 @@ class CosmeticFiltersTests {
 
     @Test
     fun lookupIncludesParentDomains() {
-        assertEquals(listOf(".promo"), filters.selectors("deals.news.example"))
-        assertEquals(listOf(".banner"), filters.selectors("x.a.example.com"))
-        assertEquals(listOf(".promo"), filters.selectors("news.example"))
-        assertEquals(emptyList<String>(), filters.selectors("other.example"))
+        assertEquals(listOf(".promo", ".negated"), filters.selectors("deals.news.example"))
+        assertEquals(listOf(".banner", ".negated"), filters.selectors("x.a.example.com"))
+        assertEquals(listOf(".promo", ".negated"), filters.selectors("news.example"))
+        assertEquals(listOf(".negated"), filters.selectors("other.example"))
     }
 
     @Test
     fun domainExceptionCancelsTheDomainRule() {
-        assertEquals(emptyList<String>(), filters.selectors("example.com"))
-        assertEquals(emptyList<String>(), filters.selectors("shop.example"))
-        assertEquals(listOf(".promo"), filters.selectors("NEWS.Example."))
+        assertEquals(listOf(".negated"), filters.selectors("example.com"))
+        assertEquals(listOf(".negated"), filters.selectors("shop.example"))
+        assertEquals(listOf(".promo", ".negated"), filters.selectors("NEWS.Example."))
     }
 
     @Test
@@ -220,5 +226,55 @@ class CosmeticFiltersTests {
         )
 
         assertTrue("generic selectors", filters.generic.size > 1_000)
+    }
+
+    @Test
+    fun proceduralAndScriptletRulesParseAndGenerateRuntime() {
+        val filters = CosmeticFilters.parse(
+            listOf(
+                """
+                news.example##article.card:has-text(Sponsored):upward(2)
+                news.example#?#.banner:style(opacity: 0 !important)
+                news.example##+js(set, adBlocked, false)
+                news.example##+js(json-prune, adPlacements playerAds)
+                news.example#@#+js(set, adBlocked, false)
+                news.example##+js(unknown-scriptlet, foo)
+                ##+js(set-constant, globalNotAllowed, true)
+                ##article:has-text(GlobalNotAllowed)
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(
+            listOf(
+                CosmeticFilters.ProceduralRule("article.card", hasText = "Sponsored", upward = "2"),
+                CosmeticFilters.ProceduralRule(".banner", style = "opacity: 0 !important"),
+            ),
+            filters.proceduralRules("sub.news.example"),
+        )
+        assertEquals(
+            listOf(CosmeticFilters.ScriptletRule("json-prune", listOf("adPlacements playerAds"))),
+            filters.scriptlets("news.example"),
+        )
+        assertEquals("", filters.runtimePayloadJSON("other.example"))
+        val payload = filters.runtimePayloadJSON("news.example")
+        assertTrue(payload.contains("json-prune"))
+        assertTrue(payload.contains("Sponsored"))
+
+        // Subdomain `#@#` exceptions and negated-domain exclusions cancel inherited parent rules.
+        val inherited = CosmeticFilters.parse(
+            listOf(
+                """
+                news.example##+js(set, flag, true)
+                login.news.example#@#+js(set, flag, true)
+                news.example,~shop.news.example##article:has-text(Promo)
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(1, inherited.scriptlets("news.example").size)
+        assertEquals(1, inherited.scriptlets("sub.news.example").size)
+        assertTrue(inherited.scriptlets("login.news.example").isEmpty())
+        assertTrue(inherited.scriptlets("a.login.news.example").isEmpty())
+        assertEquals(1, inherited.proceduralRules("news.example").size)
+        assertTrue(inherited.proceduralRules("shop.news.example").isEmpty())
     }
 }

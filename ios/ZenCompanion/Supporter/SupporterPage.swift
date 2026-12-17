@@ -94,7 +94,7 @@ struct SupporterPage: View {
 
     private var header: some View {
         VStack(spacing: 10) {
-            Text(store.isSupporter ? "Thank you!" : "Support \(AppBrand.shortName)")
+            Text(store.isSupporter ? "Thank you!" : "Support \(AppBrand.name)")
                 .zenFont(30, weight: .bold, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme))
                 .accessibilityAddTraits(.isHeader)
@@ -114,7 +114,7 @@ struct SupporterPage: View {
         if store.isSupporter {
             return "Your support really means a lot. The extra app icons are yours now."
         }
-        return "A tip unlocks no features, but it helps me keep developing \(AppBrand.shortName). As a thank-you, everyone who tips, whatever the amount, gets these extra app icons."
+        return "A tip unlocks no features, but it helps me keep developing \(AppBrand.name). As a thank-you, everyone who tips, whatever the amount, gets these extra app icons."
     }
 
     // MARK: Tips

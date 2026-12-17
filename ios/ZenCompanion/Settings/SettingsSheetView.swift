@@ -664,7 +664,7 @@ struct SettingsSheet: View {
             SupporterPage(scheme: scheme)
         } label: {
             SettingsRow(
-                title: "Support \(AppBrand.name)",
+                title: "Support Tara Browser",
                 systemImage: "heart",
                 scheme: scheme,
                 subtitle: "Tips and supporter app icons"

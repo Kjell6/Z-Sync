@@ -1322,7 +1322,9 @@ fun MiniBrowserScreen(
             )
         }
 
-        cardBookmarkSession?.let { card ->
+        // Once the card is the page on screen, that page's own host has its
+        // draft: only one sheet ever shows for it.
+        cardBookmarkSession?.takeIf { it.id != session?.id }?.let { card ->
             val lock by PrivateTabLock.state.collectAsState()
             BrowserBookmarkSheetHost(card.viewModel, lock.isLocked(card.privateLockId))
             // Once its sheet is gone the card hands the host back: should the

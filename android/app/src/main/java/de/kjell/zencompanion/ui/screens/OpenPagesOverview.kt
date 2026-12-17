@@ -119,6 +119,7 @@ import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.PageSession
+import de.kjell.zencompanion.ui.browser.PrivateTabLock
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
@@ -1711,11 +1712,15 @@ private fun PageCardMenu(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lock by PrivateTabLock.state.collectAsState()
+    // A locked private card keeps its page under the cover: no sheet for it.
+    // (A popup's lock is its opener's; asking by the page's own id errs on hiding.)
+    val locked = page.privateProfile != null && lock.isLocked(page.id)
     // Read once per opening: the switches live in the preferences.
     val showsBookmark = remember(expanded, page.url) {
         expanded && SendToDeviceMenu.isWebAddress(page.url) &&
             BookmarksSaving.effectiveSources(context).isNotEmpty()
-    }
+    } && !locked
     var pinning by remember(expanded) { mutableStateOf(false) }
     ZenMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (pinning) {

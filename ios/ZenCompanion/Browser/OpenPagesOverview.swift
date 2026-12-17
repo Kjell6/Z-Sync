@@ -486,6 +486,13 @@ struct OpenPagesOverview: View {
         .sheet(item: $bookmarkTarget) { target in
             BrowserBookmarkSheet(draft: target.draft, model: target.model, scheme: scheme)
         }
+        // A private page that locks takes its bookmark sheet along, as the
+        // browser's own Save does.
+        .onReceive(NotificationCenter.default.publisher(for: PrivateTabLock.didLock)) { _ in
+            if let target = bookmarkTarget, PrivateTabLock.shared.isLocked(page: target.model.privateLockID) {
+                bookmarkTarget = nil
+            }
+        }
     }
 
     /// Everything the overview draws, deck or grid. One screen-filling view,
@@ -1082,7 +1089,9 @@ struct OpenPagesOverview: View {
                 }
             }
 
-            if page.model.canBookmarkPage, !BookmarksSaving.effectiveSources().isEmpty {
+            // A locked private card keeps its page under the cover: no sheet for it.
+            if page.model.canBookmarkPage, !BookmarksSaving.effectiveSources().isEmpty,
+               !PrivateTabLock.shared.isLocked(page: page.model.privateLockID) {
                 Button {
                     beginBookmark(page)
                 } label: {

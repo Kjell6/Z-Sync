@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Tara Browser</string>
-    <!-- Home screen and system label (launcher, app settings, permission dialogs). Short on purpose; the UI says app_name. -->
+    <!-- The app's short name: launcher, system and the app's own short labels
+         ("Tara Bookmarks"). Full sentences spell out "Tara Browser". -->
     <string name="launcher_label">Tara</string>
 
     <string name="home_sign_in">Sign in with Mozilla account</string>
@@ -100,6 +100,8 @@
     <string name="error_generic">Something went wrong. Please try again.</string>
     <string name="session_expired">Your Mozilla account sign-in ended, so Tara Browser signed out. Sign in again to keep syncing.</string>
 
+    <string name="share_already_pinned">Already pinned</string>
+    <string name="share_already_essential">Already in Essentials</string>
     <string name="share_save">Pin Tab</string>
     <string name="share_save_normal">Save Tab</string>
     <string name="share_save_as">Save as</string>
@@ -186,7 +188,7 @@
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_set_default_browser">Set as default browser</string>
-    <string name="settings_default_browser_subtitle">Open links from other apps in Tara Browser</string>
+    <string name="settings_default_browser_subtitle">Open links from other apps in Tara</string>
     <string name="settings_tab_layout">Tab layout</string>
     <string name="settings_tab_layout_subtitle">How open tabs are arranged</string>
     <string name="settings_tab_layout_app_switcher">App Switcher</string>
@@ -361,7 +363,7 @@
     <string name="bookmark_sheet_title">Bookmark</string>
     <string name="bookmark_save_button">Save</string>
     <string name="bookmark_saved_title">Saved to Bookmarks</string>
-    <string name="bookmark_already_title">Already in Bookmarks</string>
+    <string name="bookmark_already_title">Already bookmarked</string>
     <string name="bookmark_zen_read_only">Zen bookmarks are read-only for this account.</string>
 
     <!-- Bookmarks page: the list before the first space. -->
@@ -397,7 +399,7 @@
     <string name="settings_bookmarks_toolbar_only_detail">Hide the Bookmarks Menu and other folders</string>
 
     <!-- Bookmark sources and destinations. The local source is named after the
-         app itself (R.string.app_name), never spelled out here. -->
+         app itself (R.string.launcher_label), never spelled out here. -->
     <string name="bookmarks_app_title">%1$s Bookmarks</string>
     <string name="bookmarks_zen_title">Zen Bookmarks</string>
     <string name="bookmarks_zen_short">Zen</string>
@@ -426,6 +428,8 @@
     <string name="blocking_cosmetic">Hide ad spaces</string>
     <string name="blocking_cosmetic_detail">Hides the empty boxes left where ads were blocked.</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
+    <string name="blocking_regional">Regional filters</string>
+    <string name="blocking_regional_footer">Block ads on sites in these languages. Turn on the languages you read.</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
 
     <!-- Page requests -->
@@ -441,9 +445,9 @@
     <string name="browser_permission_message">Tara Browser only asks Android for access if you allow this. You can change it in the site\'s settings.</string>
     <string name="browser_permission_allow">Allow</string>
     <string name="browser_permission_deny">Don\'t Allow</string>
-    <string name="browser_permission_camera_off">Camera access is off for Tara Browser</string>
-    <string name="browser_permission_microphone_off">Microphone access is off for Tara Browser</string>
-    <string name="browser_permission_location_off">Location access is off for Tara Browser</string>
+    <string name="browser_permission_camera_off">Camera access is off for Tara</string>
+    <string name="browser_permission_microphone_off">Microphone access is off for Tara</string>
+    <string name="browser_permission_location_off">Location access is off for Tara</string>
     <string name="browser_permission_off_message">Turn it on in Settings to use it on this site.</string>
     <string name="browser_permission_open_settings">Open Settings</string>
     <string name="browser_download_started">Downloading %1$s</string>
@@ -577,7 +581,11 @@
     <string name="onboarding_zen_sign_in_help">Need help signing in?</string>
     <string name="onboarding_sync_title">Everything in sync with Zen</string>
     <string name="onboarding_sync_subtitle">Your spaces, pinned tabs, essentials and bookmarks. Tabs you pin here show up in Zen too.</string>
-    <string name="onboarding_start_title">Where should Tara Browser start?</string>
+    <string name="onboarding_default_title">Make Tara your default</string>
+    <string name="onboarding_default_subtitle">Links you tap in other apps will open right here.</string>
+    <string name="onboarding_default_set">Set as default browser</string>
+    <string name="onboarding_default_not_now">Not now</string>
+    <string name="onboarding_start_title">Where should Tara start?</string>
     <string name="onboarding_start_subtitle">Choose what you see first when the app starts up.</string>
     <string name="onboarding_start_zen_spaces">Zen Spaces</string>
     <string name="onboarding_more_title">More to discover</string>
@@ -591,4 +599,16 @@
     <string name="onboarding_more_gestures">Familiar gestures</string>
     <string name="onboarding_more_gestures_hint">Swipe the bar</string>
     <string name="onboarding_progress">Step %1$d of %2$d</string>
+
+    <!-- What's New sheet: replaced as a whole for a release that has news. -->
+    <string name="whats_new_title">What’s new in Tara</string>
+    <string name="whats_new_subtitle">Your tabs now reach your home screen, and private ones stay private.</string>
+    <string name="whats_new_widgets">Widgets</string>
+    <string name="whats_new_widgets_detail">Search, essentials and spaces on your home screen.</string>
+    <string name="whats_new_private_lock">Locked private tabs</string>
+    <string name="whats_new_private_lock_detail">Only you can open them again.</string>
+    <string name="whats_new_home_screen">Add to home screen</string>
+    <string name="whats_new_home_screen_detail">Keep a website next to your apps.</string>
+    <string name="whats_new_https">HTTPS-only mode</string>
+    <string name="whats_new_https_detail">Asks before opening a site that isn’t secure.</string>
 </resources>

@@ -38,6 +38,10 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
+    @State private var isDefaultBrowser = DefaultBrowser().isKnownDefault()
+    /// The reader went to the system's Default Apps page from here.
+    @State private var choosingDefaultBrowser = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private var access: SettingsAccess {
         SettingsAccess(isSignedIn: account != nil)
@@ -59,6 +63,7 @@ struct SettingsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    defaultBrowserRow
                     zenSyncRow
                     controlsCard
                     savedSection
@@ -84,6 +89,12 @@ struct SettingsSheet: View {
                     }
                 }
             }
+        }
+        .onAppear { isDefaultBrowser = DefaultBrowser().current() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, choosingDefaultBrowser else { return }
+            choosingDefaultBrowser = false
+            isDefaultBrowser = DefaultBrowser().refresh()
         }
     }
 
@@ -215,6 +226,32 @@ struct SettingsSheet: View {
         }
     }
 
+    // MARK: Default browser
+
+    /// Opens the page in the Settings app where the default browser is picked.
+    /// Gone once Tara Browser is known to be the default, as on Android.
+    @ViewBuilder
+    private var defaultBrowserRow: some View {
+        if !isDefaultBrowser, let url = ExternalBrowser.defaultBrowserSettingsURL {
+            Button {
+                DefaultBrowser().willChoose()
+                choosingDefaultBrowser = true
+                UIApplication.shared.open(url)
+            } label: {
+                SettingsRow(
+                    title: "settings.default_browser",
+                    systemImage: "globe",
+                    scheme: scheme,
+                    subtitle: "settings.default_browser.subtitle \(AppBrand.name)"
+                ) {
+                    SettingsExternalMark(scheme: scheme)
+                }
+            }
+            .buttonStyle(PressedButtonStyle())
+            .groupedCard(scheme)
+        }
+    }
+
     // MARK: Zen Sync
 
     /// The account, its disclaimer and everything that syncs through it, one
@@ -247,7 +284,7 @@ struct SettingsSheet: View {
 
             // One line on purpose: a touch smaller and heavier than body text,
             // and it shrinks a little rather than wrap.
-            Text("affiliation.disclaimer \(AppBrand.shortName)")
+            Text("affiliation.disclaimer \(AppBrand.name)")
                 .zenFont(14, weight: .medium, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.75))
                 .lineLimit(1)
@@ -855,7 +892,7 @@ private struct EssentialsSettingsPage: View {
                         sourceCard
                         // Only while the essentials come from Zen.
                         if isSignedIn && source == .zen {
-                            footnote("affiliation.disclaimer \(AppBrand.shortName)")
+                            footnote("affiliation.disclaimer \(AppBrand.name)")
                         }
                     }
                 }
@@ -1417,6 +1454,14 @@ private struct PrivacySettingsPage: View {
 
     var body: some View {
         SettingsSubpage(title: "settings.privacy_blocking", scheme: scheme) {
+            SettingsSection(title: "settings.blocking", scheme: scheme) {
+                ContentBlockingSettingsView(scheme: scheme) {
+                    SettingsSubpage(title: "blocking.regional", scheme: scheme) {
+                        RegionalFiltersList(scheme: scheme)
+                    }
+                }
+            }
+
             SettingsSection(title: "settings.connection", scheme: scheme) {
                 SettingsToggleRow(
                     title: "settings.https_only",
@@ -1426,10 +1471,6 @@ private struct PrivacySettingsPage: View {
                     isOn: $model.httpsOnly
                 )
                 .groupedCard(scheme)
-            }
-
-            SettingsSection(title: "settings.blocking", scheme: scheme) {
-                ContentBlockingSettingsView(scheme: scheme)
             }
         }
     }
@@ -1606,9 +1647,29 @@ private struct BookmarksSettingsPage: View {
 
                 // Only while Zen's bookmarks are actually in use.
                 if isSignedIn && model.bookmarksZenEnabled {
-                    note("affiliation.disclaimer \(AppBrand.shortName)")
+                    note("affiliation.disclaimer \(AppBrand.name)")
                 }
             }
+
+            // Last on the page: most people need it once, if ever.
+            if BrowserImportTransfer.isAvailable {
+                Button { BrowserImportTransfer.start() } label: {
+                    SettingsRow(
+                        title: "import.title",
+                        systemImage: "square.and.arrow.down",
+                        scheme: scheme,
+                        subtitle: "import.subtitle"
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+                .groupedCard(scheme)
+            }
+        }
+        // An import switches the app's own bookmarks on under this page.
+        .onReceive(NotificationCenter.default.publisher(for: .bookmarksDidChange)) { _ in
+            model.reloadCustomBookmarksSwitch()
         }
     }
 

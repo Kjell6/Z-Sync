@@ -444,6 +444,14 @@ class AppViewModel(
     private val _incomingLink = MutableStateFlow<String?>(null)
     val incomingLink: StateFlow<String?> = _incomingLink
 
+    // Links that arrived behind it, oldest first: more than one can come in
+    // while the onboarding covers the spaces screen.
+    private val laterIncomingLinks = ArrayDeque<String>()
+
+    /** Every link that has not opened yet, in order, for the saved state. */
+    val waitingIncomingLinks: List<String>
+        get() = listOfNotNull(_incomingLink.value) + laterIncomingLinks
+
     // Where a tap on a home-screen widget asked to go; the spaces screen takes
     // it once it is up, like a link from another app.
     private val _widgetLink = MutableStateFlow<WidgetLink?>(null)
@@ -480,6 +488,10 @@ class AppViewModel(
     private var reviewArmedThisProcess = false
     /** The onboarding ran at this launch: the review waits for a later one. */
     private var onboardingShownThisLaunch = false
+
+    /** A link or a widget opened the app: the release notes wait for a plain start. */
+    private var launchHasLink = false
+    private var whatsNewShownThisLaunch = false
 
     // A cold start is the only open that counts: one process launch, one
     // consideration of where the app should open.
@@ -846,6 +858,8 @@ class AppViewModel(
 
     internal fun requestReviewIfEligible() {
         if (browserRepository.isDemo()) return
+        // Not over the What's New sheet, nor right after it.
+        if (whatsNewShownThisLaunch) return
         val firstAsk = !preferencesRepository.didRequestReview()
         if (!firstAsk) {
             val lastAskedAt = preferencesRepository.lastReviewRequestedAt() ?: return
@@ -1051,6 +1065,14 @@ class AppViewModel(
         onboardingShownThisLaunch = true
     }
 
+    val mayShowWhatsNew: Boolean
+        get() = !launchHasLink && !onboardingShownThisLaunch && !whatsNewShownThisLaunch
+
+    /** The What's New sheet came up: the review prompt waits for a later launch. */
+    fun noteWhatsNewShown() {
+        whatsNewShownThisLaunch = true
+    }
+
     fun setSpacesFullScreen(enabled: Boolean) {
         preferencesRepository.setSpacesFullScreen(enabled)
         _preferences.value = _preferences.value.copy(spacesFullScreen = enabled)
@@ -1154,16 +1176,19 @@ class AppViewModel(
      */
     fun openLinkFromAnotherApp(url: String) {
         val address = sameTabUrl(url) ?: return
-        _incomingLink.value = address
+        launchHasLink = true
+        if (address in waitingIncomingLinks) return
+        if (_incomingLink.value == null) _incomingLink.value = address else laterIncomingLinks.add(address)
     }
 
-    /** The spaces screen took the link: it opens exactly once. */
+    /** The spaces screen took the link: it opens exactly once, and the next one follows. */
     fun consumeIncomingLink() {
-        _incomingLink.value = null
+        _incomingLink.value = laterIncomingLinks.removeFirstOrNull()
     }
 
     /** A widget was tapped. A page it names opens like a link from another app. */
     fun openWidgetLink(link: WidgetLink) {
+        launchHasLink = true
         if (link is WidgetLink.Open) openLinkFromAnotherApp(link.url) else _widgetLink.value = link
     }
 

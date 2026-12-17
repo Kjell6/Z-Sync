@@ -713,6 +713,17 @@ struct BookmarksPageView: View {
                 Label("bookmarks.empty_title", systemImage: "bookmark")
             } description: {
                 Text("bookmarks.empty_body")
+            } actions: {
+                if #available(iOS 26.4, *), model.isLocal {
+                    Button { BrowserImportTransfer.start() } label: {
+                        Text("import.title")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(Palette.ink(scheme))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.glass)
+                }
             }
             .containerRelativeFrame(.vertical)
         }

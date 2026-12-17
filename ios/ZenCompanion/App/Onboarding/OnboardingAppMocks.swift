@@ -139,11 +139,14 @@ enum MockScreenSize {
 
 /// A finger on the screen.
 struct MockFingertip: View {
+    /// White where what it touches is dark.
+    var color: Color = .black
+
     var body: some View {
         Circle()
-            .fill(Color.black.opacity(0.22))
+            .fill(color.opacity(0.22))
             .frame(width: 54, height: 54)
-            .background(Circle().fill(Color.black.opacity(0.08)).padding(-12))
+            .background(Circle().fill(color.opacity(0.08)).padding(-12))
     }
 }
 
@@ -217,12 +220,14 @@ private struct AuroraPicture: View {
 
 /// The travel article the previews browse.
 struct AuroraArticle: View {
+    static let pictureHeight: CGFloat = 180
+
     var linkHighlighted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             AuroraPicture()
-                .frame(width: MockScreenSize.width, height: 180)
+                .frame(width: MockScreenSize.width, height: Self.pictureHeight)
             VStack(alignment: .leading, spacing: 12) {
                 Text(verbatim: "ICELAND GUIDE")
                     .font(.system(size: 13, weight: .semibold))
@@ -323,7 +328,7 @@ private struct CodePage: View {
 /// over the dock. `swipe` moves the bar the way a swipe on it does, the next
 /// page's bar coming in beside it; `overview` turns the dock into the tab
 /// switcher's and lets the bar go.
-private struct BrowserChromeMock: View {
+struct BrowserChromeMock: View {
     var domains: [String]
     var swipe: CGFloat = 0
     var overview: CGFloat = 0

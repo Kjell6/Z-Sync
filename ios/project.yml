@@ -42,8 +42,8 @@ targets:
         # The app's own link form, tara://open?url=<address> (zsync:// is the
         # older name and keeps working), works without
         # the browser entitlement: a Shortcut can open a page here today.
-        # http/https are declared for the default-browser entitlement request;
-        # iOS ignores them until Apple grants it (see docs/release.md).
+        # http/https make the app a choice for the default browser, together
+        # with the web-browser entitlement below.
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: de.kjell.zencompanion.zsync
@@ -66,10 +66,10 @@ targets:
           # Google result clicks 302 from https://www.google.com/goto to cleartext
           # http hosts. WKWebView drops that hop unless web content is exempt.
           NSAllowsArbitraryLoadsInWebContent: true
-        NSLocalNetworkUsageDescription: Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
+        NSLocalNetworkUsageDescription: Tara loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
         # Asked only after a website in the browser wants them and the reader allows it.
         # Asked only when "Lock with Face ID" is turned on in Settings → Tabs.
-        NSFaceIDUsageDescription: Tara Browser uses Face ID to unlock your private tabs.
+        NSFaceIDUsageDescription: Tara uses Face ID to unlock your private tabs.
         NSCameraUsageDescription: Websites you allow in the browser can use your camera.
         NSMicrophoneUsageDescription: Websites you allow in the browser can use your microphone.
         NSLocationWhenInUseUsageDescription: Websites you allow in the browser can use your location.
@@ -81,6 +81,10 @@ targets:
         # Downloads land in Documents, which Files shows under On My iPhone.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # Another browser's data arrives with this activity (iOS 26.4). The
+        # export counterpart is not listed: the app does not send data yet.
+        NSUserActivityTypes:
+          - BEBrowserDataExchangeImportActivity
         # iPhone turns to landscape too (no upside-down portrait, as on
         # Apple's own iPhone apps); the wide-window layout from iPad applies.
         UISupportedInterfaceOrientations:
@@ -95,6 +99,9 @@ targets:
     entitlements:
       path: ZenCompanion/ZenCompanion.entitlements
       properties:
+        # Granted by Apple for de.kjell.zencompanion in December 2026. Only the
+        # app has it: the extensions must not carry it.
+        com.apple.developer.web-browser: true
         com.apple.security.application-groups:
           - group.de.kjell.zencompanion
         keychain-access-groups:
@@ -111,13 +118,16 @@ targets:
         # The supporter app icons, in the order of AppIconChoice.extras.
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconHalftone AppIconPlain AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel
         # On-device page translation is iOS 18; the app still runs on 17, so
-        # both the framework and its SwiftUI overlay are linked weakly.
+        # both the framework and its SwiftUI overlay are linked weakly. The
+        # same goes for BrowserKit, whose browser data transfer is iOS 26.4.
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-weak_framework"
           - "Translation"
           - "-weak_framework"
           - "_Translation_SwiftUI"
+          - "-weak_framework"
+          - "BrowserKit"
     dependencies:
       - target: ShareExtension
         embed: true
@@ -147,7 +157,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
+        NSLocalNetworkUsageDescription: Tara loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -246,6 +256,8 @@ targets:
           - "Translation"
           - "-weak_framework"
           - "_Translation_SwiftUI"
+          - "-weak_framework"
+          - "BrowserKit"
 schemes:
   ZenCompanion:
     build:

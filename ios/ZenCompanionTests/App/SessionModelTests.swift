@@ -21,7 +21,8 @@ final class SessionModelTests: XCTestCase {
             accounts: accounts,
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
 
         model.load()
@@ -38,7 +39,8 @@ final class SessionModelTests: XCTestCase {
             accounts: accounts,
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
 
         // The first view is built from this model before any `.onAppear` runs:
@@ -53,7 +55,8 @@ final class SessionModelTests: XCTestCase {
             accounts: accounts,
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
 
         let failure = model.completeSignIn(snapshot())
@@ -70,7 +73,8 @@ final class SessionModelTests: XCTestCase {
             accounts: accounts,
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
 
         let failure = model.completeSignIn(snapshot())
@@ -86,7 +90,8 @@ final class SessionModelTests: XCTestCase {
             accounts: accounts,
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
         XCTAssertNil(model.account)
 
@@ -104,7 +109,8 @@ final class SessionModelTests: XCTestCase {
             accounts: FakeAccountSession(),
             spaces: FakeSessionSpaces(),
             preferences: prefs,
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
         model.account = snapshot()
 
@@ -339,7 +345,8 @@ final class SessionModelTests: XCTestCase {
             accounts: FakeAccountSession(),
             spaces: spaces,
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
 
         model.enterDemo()
@@ -355,7 +362,8 @@ final class SessionModelTests: XCTestCase {
             accounts: FakeAccountSession(),
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
         let url = URL(string: "https://example.com/from-another-app")!
 
@@ -366,7 +374,26 @@ final class SessionModelTests: XCTestCase {
         XCTAssertNil(model.account)
         XCTAssertEqual(model.pendingOpenURL, url)
 
-        model.consumePendingOpenURL()
+        model.consumePendingOpenURL(url)
+        XCTAssertNil(model.pendingOpenURL)
+    }
+
+    func testLinksWaitingTogetherAreAllKeptInOrder() {
+        let model = SessionModel(
+            accounts: FakeAccountSession(),
+            spaces: FakeSessionSpaces(),
+            preferences: FakePreferences(),
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
+        )
+        let first = URL(string: "https://example.com/1")!
+        let second = URL(string: "https://example.com/2")!
+        for url in [first, second, first] { model.openLinkFromAnotherApp(url) }
+
+        XCTAssertEqual(model.pendingOpenURL, first)
+        model.consumePendingOpenURL(first)
+        XCTAssertEqual(model.pendingOpenURL, second)
+        model.consumePendingOpenURL(second)
         XCTAssertNil(model.pendingOpenURL)
     }
 
@@ -375,7 +402,8 @@ final class SessionModelTests: XCTestCase {
             accounts: FakeAccountSession(),
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
         let url = URL(string: "https://example.com/from-another-app")!
         model.openLinkFromAnotherApp(url)
@@ -385,7 +413,7 @@ final class SessionModelTests: XCTestCase {
         // Sign-in does not take it: the spaces screen opens it, once.
         XCTAssertEqual(model.pendingOpenURL, url)
 
-        model.consumePendingOpenURL()
+        model.consumePendingOpenURL(url)
         XCTAssertNil(model.pendingOpenURL)
     }
 
@@ -394,7 +422,8 @@ final class SessionModelTests: XCTestCase {
             accounts: FakeAccountSession(),
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
         var received: [LinkArrival] = []
         let listening = LinkArrival.arrived.sink { received.append($0) }
@@ -415,7 +444,8 @@ final class SessionModelTests: XCTestCase {
             accounts: FakeAccountSession(),
             spaces: FakeSessionSpaces(),
             preferences: FakePreferences(),
-            haptics: FakeSessionHaptics()
+            haptics: FakeSessionHaptics(),
+            defaultBrowser: .forTests
         )
 
         for raw in [
@@ -453,6 +483,54 @@ final class SessionModelTests: XCTestCase {
             ExternalBrowser.consumeOwnHandOff(url, now: start.addingTimeInterval(11)),
             "too late to be the system handing this app's own link back"
         )
+    }
+
+    func testDefaultBrowserAsksTheSystemOnlyWhenTheAnswerCanHaveChanged() {
+        let suite = "DefaultBrowserTests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var answer: Bool? = false
+        var asked = 0
+        let browser = DefaultBrowser(defaults: defaults, ask: { asked += 1; return answer })
+        let start = Date(timeIntervalSince1970: 1_000_000)
+
+        // First look asks, a "no" is then kept.
+        XCTAssertFalse(browser.current(now: start))
+        XCTAssertFalse(browser.current(now: start))
+        XCTAssertEqual(asked, 1)
+
+        // Leaving for the system's page drops the "no", so a relaunch asks too.
+        browser.willChoose()
+        XCTAssertFalse(browser.current(now: start))
+        XCTAssertEqual(asked, 2)
+
+        // Back from the system's page with the choice made.
+        answer = true
+        XCTAssertTrue(browser.refresh(now: start))
+        XCTAssertTrue(browser.current(now: start))
+        XCTAssertEqual(asked, 3)
+
+        // Asked too often: the last answer stands.
+        answer = nil
+        XCTAssertTrue(browser.refresh(now: start))
+
+        // An old "yes" is checked again, and without an answer the row returns.
+        let later = start.addingTimeInterval(DefaultBrowser.answerLifetime + 1)
+        XCTAssertFalse(browser.current(now: later))
+
+        // Only a web link proves the role; anyone can open the app's own links.
+        browser.linkArrived(URL(string: "tara://open?url=https%3A%2F%2Fexample.com")!, now: later)
+        XCTAssertFalse(browser.isKnownDefault(now: later))
+        browser.linkArrived(URL(string: "https://example.com")!, now: later)
+        XCTAssertTrue(browser.isKnownDefault(now: later))
+    }
+}
+
+extension DefaultBrowser {
+    /// Its own empty store and no system to ask.
+    fileprivate static var forTests: DefaultBrowser {
+        DefaultBrowser(defaults: UserDefaults(suiteName: "DefaultBrowserTests.\(UUID().uuidString)")!, ask: { nil })
     }
 }
 

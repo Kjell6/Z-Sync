@@ -31,8 +31,7 @@ enum FirstLaunch {
 
     /// Preferences an earlier version leaves behind once it has been used.
     static let earlierVersionFootprints: [(String, PreferenceScope)] = [
-        // Written by the What's New sheet of the versions up to 1.7.
-        ("whatsNewShownVersion", .standard),
+        (PreferenceKeys.whatsNewShownVersion, .standard),
         (PreferenceKeys.didDismissSyncSetupHint, .standard),
         (PreferenceKeys.didShowShareExtensionTip, .standard),
         (PreferenceKeys.didArmReviewPrompt, .standard),

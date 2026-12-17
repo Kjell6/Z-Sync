@@ -74,6 +74,8 @@ enum PreferenceKeys {
     static let didCompleteOnboarding = "didCompleteOnboarding"
     /// The browser onboarding was finished.
     static let didCompleteBrowserOnboarding = "didCompleteBrowserOnboarding"
+    /// The release whose What's New notes were shown last.
+    static let whatsNewShownVersion = "whatsNewShownVersion"
 }
 
 enum PreferenceScope {

@@ -6,7 +6,7 @@ import UIKit
 ///
 /// Android port: `BookmarkDestinationNames` in `ui/bookmarks/BookmarkDestinations.kt`.
 enum BookmarkDestinationNames {
-    /// "Tara Browser Bookmarks" (the app's name, `AppBrand.name`) or "Zen Bookmarks".
+    /// "Tara Bookmarks" (the app's name, `AppBrand.name`) or "Zen Bookmarks".
     static func sourceTitle(_ source: BookmarksSource) -> String {
         switch source {
         case .local: return String(localized: "bookmarks.app_title \(AppBrand.name)")
@@ -62,7 +62,7 @@ enum BookmarkDestinationNames {
 
     /// The pill's text: the source at its root, its folder otherwise. The
     /// source leads only when more than one source is on. `compact` names a
-    /// source at its root "Custom" or "Zen", for a row that already says
+    /// source at its root "Tara" or "Zen", for a row that already says
     /// "Bookmarks".
     static func title(
         for destination: BookmarkDestination,
@@ -85,7 +85,7 @@ enum BookmarkDestinationNames {
         return "\(shortTitle(destination.source)) · \(folder)"
     }
 
-    /// "Tara Browser" (`AppBrand.name`) or "Zen".
+    /// "Tara" (`AppBrand.name`) or "Zen".
     static func shortTitle(_ source: BookmarksSource) -> String {
         switch source {
         case .local: return AppBrand.name

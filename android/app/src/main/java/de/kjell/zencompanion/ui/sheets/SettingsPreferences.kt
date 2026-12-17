@@ -704,9 +704,14 @@ internal fun SettingsKeptLifetimeRow(
  * Website data lives on Global site settings.
  */
 @Composable
-internal fun SettingsPrivacyBody() {
+internal fun SettingsPrivacyBody(onOpenRegionalFilters: () -> Unit) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_blocking_section))
+            SettingsContentBlockingBody(onOpenRegionalFilters)
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsSectionLabel(stringResource(R.string.settings_connection_section))
 
@@ -724,11 +729,6 @@ internal fun SettingsPrivacyBody() {
                     },
                 )
             }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsSectionLabel(stringResource(R.string.settings_blocking_section))
-            SettingsContentBlockingBody()
         }
     }
 }
@@ -844,7 +844,7 @@ internal fun SettingsBookmarksBody(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ZenListGroup {
             ZenSwitchListItem(
-                headline = stringResource(R.string.bookmarks_app_title, stringResource(R.string.app_name)),
+                headline = stringResource(R.string.bookmarks_app_title, stringResource(R.string.launcher_label)),
                 supportingText = stringResource(R.string.settings_bookmarks_custom_detail),
                 icon = Icons.Outlined.BookmarkBorder,
                 checked = preferences.bookmarksCustomEnabled,

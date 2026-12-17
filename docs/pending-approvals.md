@@ -1,39 +1,38 @@
 # Pending approvals: password manager and passkeys
 
-Status as of 2026-12-12. Site-matched password suggestions and passkeys in the
-mini-browser wait on two outside approvals. All code that can exist without them
+Status as of 2026-12-16. Site-matched password suggestions and passkeys in the
+mini-browser depend on two outside approvals. All code that can exist without them
 is already merged (#98, #101). **When one arrives, do only the steps under it —
 nothing needs to be built, researched or re-implemented.** Reply on issue #96
 once a platform works.
 
 | Platform | Approval | Status |
 |---|---|---|
-| iOS | Apple `com.apple.developer.web-browser` (default-browser entitlement) | Requested around 2026-11-17, pending |
+| iOS | Apple `com.apple.developer.web-browser` (default-browser entitlement) | **Granted 2026-12-16** for `de.kjell.zencompanion` (Development and App Store Connect profiles only, no Ad Hoc) |
 | Android | Google Password Manager privileged-browser access | Requested 2026-11-21, pending (Google usually answers within 10 business days) |
 
-## iOS — when Apple grants the entitlement
+## iOS — granted
 
-1. Do step 2 of "Default browser on iOS" in `docs/release.md`: add
-   `com.apple.developer.web-browser` = `true` to
-   `ios/ZenCompanion/ZenCompanion.entitlements` **and** to the
-   `entitlements.properties` block in `ios/project.yml`, re-issue the
-   provisioning profile, build and install on the iPhone.
-2. Check in the mini-browser: a login field shows the saved login for that site
-   in the QuickType bar, and a passkey sign-in (e.g. Google account,
-   webauthn.io) works.
-3. Check More → Share on a web app such as squoosh.app: the sheet offers "Add to
-   Home Screen" (issue #205). The share sheet already gets the web view; the
-   system hides the action until the entitlement is signed in. Android has its
-   own version and waits for nothing.
-4. If passkeys still fail, also ask Apple for
-   `com.apple.developer.web-browser.public-key-credential` (some browser
-   developers report needing it on top).
+The entitlement is in `ios/ZenCompanion/ZenCompanion.entitlements` and
+`ios/project.yml`. Only the app has it, never the extensions.
 
-No Swift change is needed: the system turns all of this on by itself once the
-entitlement is signed in. Without it, the keyboard only shows a bare
-"Passwords" key and WebAuthn in a WKWebView is refused. Do not add the
-entitlement before it is granted: automatic signing fails and the app no longer
-builds for a device.
+The capability is switched on for the App ID since 2026-12-16 (Apple's developer
+site → Identifiers → "Default Web Browser"; the App Store Connect API cannot do
+it), and device builds sign with it.
+
+Checked on an iPhone on 2026-12-16, with no further code: choosing Tara as the
+default browser from its settings row, links from other apps, the saved login
+for a site in the QuickType bar, and passkey sign-in. "Add to Home Screen" in
+the share sheet showed up in the simulator. Passkeys need only this entitlement
+on iOS; `com.apple.developer.web-browser.public-key-credential` is for macOS.
+
+After the release that carries it, reply on issues #69, #96 and #205.
+
+What the entitlement forbids, or App Review rejects: claiming universal links
+for own domains (associated domains `applinks:`), and these Info.plist keys:
+`NSPhotoLibraryUsageDescription`, `NSLocationAlways*UsageDescription`,
+`NSHomeKitUsageDescription`, `NSBluetoothAlwaysUsageDescription`,
+`NSHealth*UsageDescription`. The app uses none of them.
 
 ## Android — when Google approves the app
 
@@ -47,7 +46,12 @@ builds for a device.
    place.
 2. Check on Android 14+ with a current WebView: webauthn.io → Register, then
    Authenticate, using Google Password Manager.
-3. Update the status table above.
+3. Show the passkey button in the Mozilla sign-in, as iOS does: turn on the same
+   browser-mode WebAuthn support in that WebView (`MozillaSignInScreen.kt`),
+   remove `zenHidePasskeys` there and the passkey block in `SignInHelpSheet.kt`.
+   Mozilla asks for the account password after the passkey, because the Sync keys
+   come from it; that is expected.
+4. Update the status table above.
 
 It is off by default until then on purpose: with it on but no approval from
 Google, sites offer passkeys and every attempt fails for Google Password Manager

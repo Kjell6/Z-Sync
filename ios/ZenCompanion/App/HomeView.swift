@@ -76,6 +76,8 @@ struct HomeView: View {
                     )
                     if !isReplayingOnboarding {
                         OnboardingStore().markCompleted()
+                        // It told what is new already.
+                        WhatsNewStore().markPresented()
                     }
                     isReplayingOnboarding = false
                     withAnimation(.easeOut(duration: 0.3)) { showsOnboarding = false }
@@ -91,7 +93,7 @@ struct HomeView: View {
             account: model.account,
             sessionNotice: model.sessionNotice,
             incomingLink: model.pendingOpenURL,
-            onConsumeIncomingLink: { model.consumePendingOpenURL() },
+            onConsumeIncomingLink: { model.consumePendingOpenURL($0) },
             incomingWidgetLink: model.pendingWidgetLink,
             onConsumeWidgetLink: { model.consumePendingWidgetLink() },
             onPresentSignIn: { model.presentSignIn() },
@@ -132,6 +134,10 @@ struct HomeView: View {
         .onOpenURL { url in
             model.openLinkFromAnotherApp(url)
         }
+        // Another browser has its data ready (Settings › Bookmarks › Import).
+        .onContinueUserActivity(BrowserImportTransfer.activityType) { activity in
+            BrowserImportTransfer.receive(activity)
+        }
         // The Search control in Control Center (an App Intent run in this app).
         .onReceive(NotificationCenter.default.publisher(for: WidgetLinkInbox.arrived)) { _ in
             if let link = WidgetLinkInbox.take() { model.arrived(link) }
@@ -167,7 +173,6 @@ private struct SignInHelpSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     helpBlock(bodyKey: "signin.help.why")
                     helpBlock(titleKey: "signin.help.how_title", bodyKey: "signin.help.how")
-                    helpBlock(titleKey: "signin.help.passkey_title", bodyKey: "signin.help.passkey")
                     helpBlock(titleKey: "signin.help.hide_title", bodyKey: "signin.help.hide")
                     Button {
                         if let url = URL(string: "https://accounts.firefox.com") {

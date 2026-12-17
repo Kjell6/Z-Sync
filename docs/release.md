@@ -62,7 +62,9 @@ Steps, from the main checkout (it has `ios/Config/Team.local.xcconfig` and
 
 1. Write the notes: App Store What's New (at most 4000 characters) and Play
    release notes (at most 500), English only.
-2. iOS: upload the build, then attach, set What's New and submit:
+2. iOS: upload the build, then attach, set What's New and submit. Before
+   submitting, install the App Store version on a device, update it to the
+   TestFlight build and check that it starts with its tabs and settings.
 
    ```sh
    cd ios && ~/.appstoreconnect/testflight.sh          # prints the build number
@@ -72,10 +74,17 @@ Steps, from the main checkout (it has `ios/Config/Team.local.xcconfig` and
        --build <number> --whats-new <notes-file>
    ```
 
-3. Android: build the signed bundle and release it to production:
+3. Android: build the signed bundle, run the update test on it, then release
+   it to production. The update test installs the exact bundle over the APKs
+   of the last two releases on a booted emulator and fails if it does not
+   start (2.1 crashed at launch in the release build only). Then, by hand on
+   that emulator: a used install of the last release (tabs, a changed
+   setting) updated to the bundle keeps its tabs and setting, and every home
+   screen widget draws and opens the app.
 
    ```sh
    cd android && ./gradlew bundleRelease
+   scripts/update-test.sh
    ~/.play-publisher/play_release.py release --aab app/build/outputs/bundle/release/app-release.aab \
        --notes <notes-file> --name <version> --dry-run
    ~/.play-publisher/play_release.py release --aab app/build/outputs/bundle/release/app-release.aab \

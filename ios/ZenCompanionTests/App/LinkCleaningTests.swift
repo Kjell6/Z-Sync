@@ -91,4 +91,10 @@ final class LinkCleaningTests: XCTestCase {
         cleaner.forget()
         XCTAssertEqual(cleaner.cleaned(tracked, now: start) { _ in true }, clean)
     }
+
+    func testAnIPv6HostIsReadAsURLGivesIt() {
+        let address = "https://[2001:db8::1]:8443/a?fbclid=1"
+        XCTAssertEqual(LinkCleaning.host(address), URL(string: address)?.host)
+        XCTAssertEqual(LinkCleaning.host("https://user@example.com:443/a"), "example.com")
+    }
 }

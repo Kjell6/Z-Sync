@@ -107,4 +107,10 @@ class LinkCleaningTests {
         cleaner.forget()
         assertEquals(clean, cleaner.cleaned(tracked, everywhere))
     }
+
+    @Test
+    fun anIPv6HostKeepsItsBrackets() {
+        assertEquals("[2001:db8::1]", LinkCleaning.host("https://[2001:db8::1]:8443/a?fbclid=1"))
+        assertEquals("example.com", LinkCleaning.host("https://user@example.com:443/a"))
+    }
 }

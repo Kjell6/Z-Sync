@@ -87,7 +87,14 @@ enum LinkCleaning {
             path = String(rest[slash...])
         }
         let afterUser = authority.components(separatedBy: "@").last ?? authority
-        let host = (afterUser.components(separatedBy: ":").first ?? "").lowercased()
+        // An IPv6 host's colons are not a port. Without its brackets, as
+        // `URL.host` gives it and the site switches store it.
+        let host: String
+        if afterUser.hasPrefix("[") {
+            host = afterUser.firstIndex(of: "]").map { String(afterUser[afterUser.index(after: afterUser.startIndex)..<$0]).lowercased() } ?? ""
+        } else {
+            host = (afterUser.components(separatedBy: ":").first ?? "").lowercased()
+        }
         guard !host.isEmpty, !host.contains(where: \.isWhitespace) else { return nil }
         return Parts(
             host: host,

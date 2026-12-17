@@ -90,7 +90,12 @@ internal object LinkCleaning {
         val slash = rest.indexOf('/')
         val authority = if (slash >= 0) rest.substring(0, slash) else rest
         val path = if (slash >= 0) rest.substring(slash) else ""
-        val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
+        val hostAndPort = authority.substringAfterLast('@')
+        // An IPv6 host's colons are not a port. With its brackets, as
+        // `Uri.getHost` gives it and the site switches store it.
+        val host = (
+            if (hostAndPort.startsWith('[')) hostAndPort.substringBefore(']', "") + "]" else hostAndPort.substringBefore(':')
+            ).lowercase().takeUnless { it == "]" }.orEmpty()
         if (host.isEmpty() || host.any { it.isWhitespace() }) return null
         return Parts(host, path, query, fragment, url.substring(0, schemeEnd + 3) + authority)
     }

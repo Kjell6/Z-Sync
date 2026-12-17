@@ -11,7 +11,7 @@ without guessing.
 | -------- | ----------- | ------- | ---------- |
 | iOS      | App Store   | 2.1     | 2 (in review) |
 | iOS      | TestFlight  | 2.1     | 2          |
-| Android  | Google Play | 2.1     | 17 (in review) |
+| Android  | Google Play | 2.1.1   | 18 (in review) |
 
 Keep this table current when a build ships. iOS is the only platform using
 TestFlight; Android goes straight to Google Play production.

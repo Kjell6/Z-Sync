@@ -158,7 +158,12 @@ struct LiveShareSession: ShareSessioning {
 enum ShareLink {
     static func httpURL(from url: URL) -> URL? {
         let scheme = url.scheme?.lowercased()
-        return (scheme == "http" || scheme == "https") ? url : nil
+        guard scheme == "http" || scheme == "https" else { return nil }
+        #if DEBUG
+        return FaviconLoader.demoPage(url) ?? url
+        #else
+        return url
+        #endif
     }
 
     static func httpURL(from item: NSSecureCoding?) -> URL? {

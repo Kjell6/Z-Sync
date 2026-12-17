@@ -18,6 +18,9 @@ struct ZenCompanionApp: App {
         // Before any screen writes preferences: tells an update from a fresh
         // install, so the onboarding opens on the right page.
         FirstLaunch.record()
+        #if DEBUG
+        StoreScreenshots.prepare()
+        #endif
         // A page's audio and video keep going when the app is in the background.
         BackgroundPlayback.configureAudioSession()
     }
@@ -35,6 +38,9 @@ struct ZenCompanionApp: App {
                         await BrowserSessionCookies.shared.restore()
                     }
                     .task { SupporterStore.shared.start() }
+                    #if DEBUG
+                    .task { await StoreScreenshots.run() }
+                    #endif
             }
         }
     }

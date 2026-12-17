@@ -241,6 +241,9 @@ final class BookmarksModel {
         case .local: tree = store.tree()
         case .zen: tree = zen.cachedTree() ?? []
         }
+        #if DEBUG
+        expanded = StoreScreenshots.openFolders
+        #endif
         changeObserver.token = NotificationCenter.default.addObserver(
             forName: .bookmarksDidChange,
             object: nil,

@@ -1,5 +1,7 @@
 package de.kjell.zencompanion.favicon
 
+import de.kjell.zencompanion.BuildConfig
+import de.kjell.zencompanion.StoreScreenshots
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
@@ -157,6 +159,7 @@ object FaviconLoader {
     }
 
     private fun load(pageURL: String, directURL: String?, dataURL: String?, cacheKey: String): Bitmap? {
+        if (BuildConfig.DEBUG) StoreScreenshots.icon(pageURL)?.let { return it }
         // A synced data: icon is a real image. Raster payloads (PNG/ICO) decode
         // in memory: instant, offline. An SVG payload is kept as a last resort
         // below, because a live network image is usually crisper.

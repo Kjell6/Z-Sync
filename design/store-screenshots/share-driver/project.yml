@@ -1,0 +1,24 @@
+# Drives Safari's share sheet for picture 7. Not part of the app: run.py
+# generates and runs this project on its own.
+name: ShareDriver
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  ShareDriver:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ShareDriver.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.kjell.sharedriver
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        SWIFT_VERSION: "5.0"
+schemes:
+  ShareDriver:
+    build:
+      targets:
+        ShareDriver: [test]
+    test:
+      targets: [ShareDriver]

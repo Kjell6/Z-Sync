@@ -53,6 +53,8 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import de.kjell.zencompanion.StoreScreenshots
+import de.kjell.zencompanion.BuildConfig
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
@@ -617,6 +619,7 @@ internal fun MiniBrowserWebView(
                         // A private page without its profile gets nothing,
                         // asked before the cache or the network could answer.
                         if (!canLoad) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        if (BuildConfig.DEBUG) StoreScreenshots.response(request.url)?.let { return it }
                         if (!blocker.shouldBlock(request.url, request.isForMainFrame, request.requestHeaders.orEmpty())) return null
                         return blockedResponse()
                     }

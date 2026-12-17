@@ -41,6 +41,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // The store screenshots clear the app's data: an app of its own
+            // beside the installed one (design/store-screenshots/run.py).
+            if (providers.gradleProperty("storeScreenshots").isPresent) applicationIdSuffix = ".screenshots"
+        }
         release {
             // AGP 9.3+: R8 shrinking, optimization, and obfuscation, plus
             // resource shrinking. Default Android keep rules are included.

@@ -89,20 +89,41 @@ object DemoCatalog {
         ),
     )
 
+    /**
+     * The private space the store screenshots show, telling a story with a
+     * hint of a move: furnishing a new apartment, with design and furniture sites.
+     * A warm theme that stays clear of the screenshots' green background.
+     */
     private val personal = ZenSpaces.ZenSpace(
         id = "demo-space-personal",
         name = "Personal",
         icon = "leaf",
         containerGuid = "demo-container-personal",
-        theme = ZenSpaces.ZenSpaceTheme.fromGradientColors(listOf("#3D2B1F", "#C4785A"), opacity = 0.8),
+        theme = ZenSpaces.ZenSpaceTheme.fromGradientColors(listOf("#F6E7D8", "#EDB596"), opacity = 0.85),
         pinned = listOf(
-            ZenSpaces.ZenItem.Tab(tab("demo-tab-mozilla", "https://www.mozilla.org", "Mozilla")),
-            ZenSpaces.ZenItem.Tab(tab("demo-tab-wiki", "https://en.wikipedia.org/wiki/Firefox", "Firefox on Wikipedia")),
-            ZenSpaces.ZenItem.Tab(tab("demo-tab-apple", "https://www.apple.com", "Apple")),
+            ZenSpaces.ZenItem.Tab(tab("demo-tab-personal-chatgpt", "https://chatgpt.com", "ChatGPT")),
+            ZenSpaces.ZenItem.Tab(tab("demo-tab-personal-docs", "https://docs.google.com/document/u/0/", "Google Docs")),
+            ZenSpaces.ZenItem.Folder(
+                ZenSpaces.ZenFolder(
+                    id = "demo-folder-apartment",
+                    name = "New apartment",
+                    icon = "key",
+                    tabs = listOf(
+                        tab("demo-tab-apartment-checklist", "https://docs.google.com/document/d/moving-checklist", "Moving checklist"),
+                        tab("demo-tab-apartment-lounge", "https://www.vitra.com/en-un/product/details/lounge-chair", "Lounge Chair | Vitra"),
+                        tab("demo-tab-apartment-ph5", "https://www.louispoulsen.com/en/c/indoor-lighting/pendants/ph-5", "PH 5 | Louis Poulsen"),
+                        tab("demo-tab-apartment-string", "https://www.stringfurniture.com/en-us/products/pocket", "String Pocket | String"),
+                        tab("demo-tab-apartment-sideboards", "https://www.pamono.com/sideboards", "Vintage sideboards | Pamono"),
+                    ),
+                ),
+            ),
         ),
         tabs = listOf(
+            ZenSpaces.ZenItem.Tab(tab("demo-normal-hem", "https://hem.com", "Sofas | Hem")),
+            ZenSpaces.ZenItem.Tab(tab("demo-normal-therapy", "https://www.apartmenttherapy.com", "Apartment Therapy")),
+            ZenSpaces.ZenItem.Tab(tab("demo-normal-designboom", "https://www.designboom.com/design/", "Design | designboom")),
+            ZenSpaces.ZenItem.Tab(tab("demo-normal-bloomscape", "https://bloomscape.com/plants/", "Houseplants | Bloomscape")),
             ZenSpaces.ZenItem.Tab(tab("demo-normal-hn", "https://news.ycombinator.com", "Hacker News")),
-            ZenSpaces.ZenItem.Tab(tab("demo-normal-start", "https://example.com/start", "Startpage")),
         ),
     )
 
@@ -144,8 +165,12 @@ object DemoCatalog {
     )
 
     private val personalEssentials = listOf(
-        tab("demo-ess-personal-mozilla", "https://www.mozilla.org", "Mozilla"),
-        tab("demo-ess-personal-apple", "https://www.apple.com", "Apple"),
+        tab("demo-ess-personal-youtube", "https://www.youtube.com", "YouTube"),
+        tab("demo-ess-personal-pinterest", "https://www.pinterest.com", "Pinterest"),
+        tab("demo-ess-personal-instagram", "https://www.instagram.com", "Instagram"),
+        tab("demo-ess-personal-spotify", "https://open.spotify.com", "Spotify"),
+        tab("demo-ess-personal-maps", "https://maps.google.com", "Google Maps"),
+        tab("demo-ess-personal-nytimes", "https://www.nytimes.com", "The New York Times"),
     )
 
     private val readingEssentials = listOf(

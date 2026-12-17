@@ -187,18 +187,37 @@ struct SpacesBrowserView: View {
         // The width comes from the layout, so the drawer fits any window
         // (iPad split view, Slide Over). `travel` is read by gestures only,
         // never by a body, so keeping it current updates nothing.
-        GeometryReader { proxy in
-            // Full screen the card travels the window's whole width, the side
-            // safe areas included: the spaces take every point of it, so no
-            // edge of the browser may stay in view beside the leading inset
-            // (landscape's sensor housing).
-            let travel = DrawerMotion.travel(
-                forWidth: proxy.size.width,
-                fullScreen: spacesFullScreen,
-                sideInsets: proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
-            )
-            stage(travel: travel, width: proxy.size.width, fullScreen: spacesFullScreen)
+        // The stage is the whole window, the side safe areas included
+        // (landscape's sensor housing); the spaces and the browser get those
+        // insets back as fixed values. Left to the window, the browser's
+        // edges were measured against the safe area wherever the card stood:
+        // moved off it, the card lost the strip it reaches into beside the
+        // housing, and its edge jumped in at the first point of the slide.
+        // The outer reader keeps to the safe area and so reports its insets;
+        // the inner one, which ignores them, would report none.
+        GeometryReader { safe in
+            GeometryReader { proxy in
+                let leading = safe.safeAreaInsets.leading
+                let trailing = safe.safeAreaInsets.trailing
+                let safeWidth = safe.size.width
+                // Full screen the card travels the window's whole width: the
+                // spaces take every point of it, so no edge of the browser may
+                // stay in view beside the leading inset.
+                let travel = DrawerMotion.travel(
+                    forWidth: safeWidth,
+                    fullScreen: spacesFullScreen,
+                    sideInsets: leading + trailing,
+                    trailingInset: trailing
+                )
+                stage(
+                    travel: travel,
+                    inset: max(0, proxy.size.width - leading - travel),
+                    sideInsets: (leading, trailing),
+                    fullScreen: spacesFullScreen
+                )
                 .onChange(of: travel, initial: true) { _, travel in drawer.travel = travel }
+            }
+            .ignoresSafeArea(edges: .horizontal)
         }
         .onChange(of: reduceMotion, initial: true) { _, reduce in drawer.reduceMotion = reduce }
         .onAppear {
@@ -296,11 +315,15 @@ struct SpacesBrowserView: View {
     /// The spaces full screen behind, the browser over them as a card. The
     /// drawer's progress is read only inside the layer modifiers, so a swipe
     /// rebuilds neither the browser nor the spaces.
-    private func stage(travel: CGFloat, width: CGFloat, fullScreen: Bool) -> some View {
+    private func stage(
+        travel: CGFloat, inset: CGFloat, sideInsets: (leading: CGFloat, trailing: CGFloat), fullScreen: Bool
+    ) -> some View {
         ZStack {
             // One background over the whole screen; the content keeps to the
             // part the browser card uncovers.
-            spacesScreen(inset: max(0, width - travel), showsBackHandle: fullScreen)
+            spacesScreen(inset: inset, showsBackHandle: fullScreen)
+                .safeAreaPadding(.leading, sideInsets.leading)
+                .safeAreaPadding(.trailing, sideInsets.trailing)
                 // Before the first page (or anywhere without a pager) a swipe
                 // to the right brings the browser back with the finger. The
                 // bookmarks page is that first page now: at it, the swipe
@@ -318,6 +341,11 @@ struct SpacesBrowserView: View {
             miniBrowser
                 .environment(\.spacesDrawer, drawer)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Fixed, so they move with the card: the browser keeps clear
+                // of the housing exactly as it does at rest, wherever the
+                // card stands, and its backdrop runs out to the card's edges.
+                .safeAreaPadding(.leading, sideInsets.leading)
+                .safeAreaPadding(.trailing, sideInsets.trailing)
                 .modifier(DrawerCardLayer(drawer: drawer, travel: travel, fullScreen: fullScreen))
         }
         // Never pinned to the width the geometry reader reported: a fixed

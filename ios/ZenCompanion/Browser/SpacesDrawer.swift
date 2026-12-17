@@ -35,15 +35,19 @@ enum DrawerMotion {
     /// spaces take the whole width, with no share of it and no cap, so no
     /// strip of the browser stays at the leading edge.
     ///
-    /// `sideInsets` are the safe area's leading and trailing insets, which the
-    /// host lays the drawer out inside: in landscape the sensor housing keeps
-    /// the drawer a strip short of the window. Full screen the card has to
-    /// travel that much further, or its edge stays in view beside the inset.
+    /// `width` is the safe area's width. `sideInsets` are its leading and
+    /// trailing insets together: in landscape the sensor housing keeps them
+    /// on both sides. The card is the whole window, insets included, so full
+    /// screen it travels that much further, or its edge stays in view.
+    /// `trailingInset` is the part of the card past the safe area on the
+    /// trailing side: the card travels that much further to leave the same
+    /// strip of browser as it would inside the safe area.
     static func travel(
-        forWidth width: CGFloat, fullScreen: Bool = false, sideInsets: CGFloat = 0
+        forWidth width: CGFloat, fullScreen: Bool = false, sideInsets: CGFloat = 0,
+        trailingInset: CGFloat = 0
     ) -> CGFloat {
         guard width > 0 else { return 0 }
-        guard fullScreen else { return min(width * widthShare, maxTravel) }
+        guard fullScreen else { return min(width * widthShare, maxTravel) + max(0, trailingInset) }
         return width + max(0, sideInsets)
     }
 
@@ -304,9 +308,9 @@ struct DrawerBackLayer: ViewModifier {
     }
 }
 
-/// VoiceOver reaches only the layer that can be seen. Applied inside each
-/// layer's NavigationStack: from outside it, the hiding does not reach the
-/// content UIKit hosts.
+/// VoiceOver reaches only the layer that can be seen. Applied inside a
+/// layer's NavigationStack where it has one (the spaces): from outside it,
+/// the hiding does not reach the content UIKit hosts.
 struct DrawerAccessibility: ViewModifier {
     let drawer: SpacesDrawer?
     /// The spaces (true) or the browser (false).

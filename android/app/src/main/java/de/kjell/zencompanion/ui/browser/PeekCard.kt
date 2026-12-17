@@ -836,6 +836,7 @@ private fun PeekDockButton(
         // spaces it would let them through. The chrome's own fill is solid.
         colors = IconButtonDefaults.filledTonalIconButtonColors(
             containerColor = LocalZenColors.current.chrome,
+            contentColor = LocalZenColors.current.ink,
         ),
     ) {
         Icon(imageVector = icon, contentDescription = description)

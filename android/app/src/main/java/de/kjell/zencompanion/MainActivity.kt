@@ -143,6 +143,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StoreScreenshots.prepare(applicationContext, intent)
         PrivateTabLock.load(applicationContext)
         appViewModel = ViewModelProvider(this, AppViewModel.Factory(applicationContext))
             .get(AppViewModel::class.java)
@@ -158,8 +159,13 @@ class MainActivity : FragmentActivity() {
         }
         setContent {
             ZenTheme {
+                if (BuildConfig.DEBUG && StoreScreenshots.scene?.isPlainPage == true) {
+                    StoreScreenshots.PlainPage()
+                    return@ZenTheme
+                }
                 val viewModel = appViewModel
                 LaunchedEffect(Unit) { viewModel.bootstrap() }
+                if (BuildConfig.DEBUG) LaunchedEffect(Unit) { StoreScreenshots.run(applicationContext, viewModel) }
 
                 SpacesBrowserRoot(viewModel = viewModel)
             }

@@ -232,7 +232,37 @@ final class FaviconLoader: @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    /// The demo pages of the store screenshots live only on the Mac that takes
+    /// them, so their icons come from there. Off unless the app was started
+    /// for a screenshot (see `StoreScreenshots`); the share sheet follows.
+    static let demoIconsKey = "storeScreenshotIcons"
+
+    /// Safari can only open a demo page at the Mac's own address. The share
+    /// sheet names it as the pages do: https://okerlo.com/.
+    static func demoPage(_ url: URL) -> URL? {
+        guard let base = AppGroup.defaults.string(forKey: demoIconsKey),
+              url.absoluteString.hasPrefix(base + "/"),
+              let page = URL(string: "https://" + url.absoluteString.dropFirst(base.count + 1)),
+              let host = page.host(), demoHosts.contains(host) else { return nil }
+        return page
+    }
+
+    /// The four made-up sites of design/store-screenshots/pages.
+    static let demoHosts: Set<String> = ["rumlune.com", "avenhus.com", "bordlune.com", "okerlo.com"]
+
+    private static func demoIcon(_ pageURL: String) async -> UIImage? {
+        guard let base = AppGroup.defaults.string(forKey: demoIconsKey),
+              let host = URL(string: pageURL)?.host(),
+              let url = URL(string: "\(base)/\(host)/icon.png") else { return nil }
+        return await fetchBytes(url).flatMap(FaviconDecoder.image(from:))
+    }
+    #endif
+
     private static func load(pageURL: String, directURL: String?, dataURL: String?) async -> UIImage? {
+        #if DEBUG
+        if let icon = await demoIcon(pageURL) { return icon }
+        #endif
         // A synced data: icon is a real image. Raster payloads (PNG/ICO) decode
         // in memory: instant, offline. An SVG payload is kept as a last resort,
         // because a live network image is usually crisper.

@@ -42,6 +42,8 @@ ANDROID="$ROOT/android"
 PKG="de.kjell.zencompanion"
 EXPECTED_SIGNER="a939fff118b414c2defe2840655cce5b8c125cfc162b272972b84596efbb6d1d"
 BUNDLETOOL_VERSION="1.18.3"
+# bundletool is handed the upload key: only this exact jar runs.
+BUNDLETOOL_SHA256="a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 WORK="$ANDROID/app/build/update-test"
 [[ -n "$AAB" ]] || AAB="$ANDROID/app/build/outputs/bundle/release/app-release.aab"
 
@@ -64,6 +66,8 @@ command -v adb >/dev/null || die "adb is not on PATH."
 DEVICES=("${(@f)$(adb devices | awk 'NR > 1 && $2 == "device" { print $1 }')}")
 [[ -n "${DEVICES[1]:-}" ]] || die "No booted emulator or device on adb. Start one, e.g.: emulator -avd PB_Test_Pixel8"
 (( ${#DEVICES} == 1 )) || die "More than one device on adb (${DEVICES[*]}). Leave exactly one."
+# Every adb call below goes to this one device, never to whatever is attached later.
+export ANDROID_SERIAL="${DEVICES[1]}"
 
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -z "$SDK" && -f "$ANDROID/local.properties" ]]; then
@@ -81,6 +85,8 @@ if [[ ! -f "$BUNDLETOOL" ]]; then
     "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
   mv "$BUNDLETOOL.part" "$BUNDLETOOL"
 fi
+[[ "$(shasum -a 256 "$BUNDLETOOL" | cut -d' ' -f1)" == "$BUNDLETOOL_SHA256" ]] ||
+  die "$BUNDLETOOL is not the bundletool $BUNDLETOOL_VERSION this script trusts. Delete it and run again."
 
 # --- the candidate, from the bundle itself ---------------------------------
 
@@ -93,14 +99,17 @@ java -jar "$BUNDLETOOL" build-apks --mode=universal --overwrite \
 unzip -q -o "$WORK/candidate.apks" universal.apk -d "$WORK/candidate"
 CANDIDATE="$WORK/candidate/universal.apk"
 [[ -f "$CANDIDATE" ]] || die "bundletool made no universal APK."
-"$BUILD_TOOLS/apksigner" verify --print-certs "$CANDIDATE" 2>/dev/null | grep -i "$EXPECTED_SIGNER" >/dev/null ||
-  die "The candidate is not signed with the release key, so it would not install over a release."
 
+signed_by_release_key() {
+  "$BUILD_TOOLS/apksigner" verify --print-certs "$1" 2>/dev/null | grep -i "$EXPECTED_SIGNER" >/dev/null
+}
 badging() { "$BUILD_TOOLS/aapt2" dump badging "$1" | sed -n 1p }
 version_of() { badging "$1" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" }
 code_of() { badging "$1" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" }
 CANDIDATE_VERSION="$(version_of "$CANDIDATE")"
 CANDIDATE_CODE="$(code_of "$CANDIDATE")"
+signed_by_release_key "$CANDIDATE" ||
+  die "The candidate is not signed with the release key, so it would not install over a release."
 
 # --- the last releases' APKs ------------------------------------------------
 
@@ -120,6 +129,10 @@ for tag in "${TAGS[@]}"; do
     apk=("$dir"/*.apk(N))
   fi
   [[ -n "${apk[1]:-}" ]] || die "Release $tag has no APK."
+  # The file installed is the release it claims to be.
+  signed_by_release_key "${apk[1]}" || die "${apk[1]} is not signed with the release key."
+  [[ "v$(version_of "${apk[1]}")" == "$tag" ]] ||
+    die "${apk[1]} is version $(version_of "${apk[1]}"), not $tag. Delete $dir and run again."
   (( $(code_of "${apk[1]}") < CANDIDATE_CODE )) ||
     die "$tag has versionCode $(code_of "${apk[1]}"), not below the candidate's $CANDIDATE_CODE."
   PREVIOUS+=("${apk[1]}")
@@ -141,8 +154,8 @@ launch() {
   fi
   local log crash pid
   log="$(adb logcat -d -b crash)"
-  # The line after "Process: …" names the exception.
-  crash="$(print -r -- "$log" | sed -n '/FATAL EXCEPTION/{n;n;s/^.*AndroidRuntime: *//;p;}' | sed -n 1p)"
+  # Only this app's crash: the line after its "Process: <package>, PID" names the exception.
+  crash="$(print -r -- "$log" | sed -n "/AndroidRuntime: Process: $PKG, PID/{n;s/^.*AndroidRuntime: *//;p;}" | sed -n 1p)"
   pid="$(adb shell pidof "$PKG" | tr -d '\r')"
   adb shell am force-stop "$PKG"
   if [[ -n "$crash" || -z "$pid" ]]; then
@@ -154,6 +167,10 @@ launch() {
 
 fresh() {
   adb uninstall "$PKG" >/dev/null 2>&1 || true
+  # Gone for certain, or a "fresh" install would be an update keeping its data.
+  local left
+  left="$(adb shell pm list packages "$PKG" | tr -d '\r')" || die "The device stopped answering."
+  ! print -r -- "$left" | grep -x "package:$PKG" >/dev/null || die "$PKG is still installed after uninstalling."
   # Right after an uninstall the system can kill the next launch with the
   # removed task; a pause keeps that out of the result.
   sleep 5

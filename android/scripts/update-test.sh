@@ -101,7 +101,8 @@ CANDIDATE="$WORK/candidate/universal.apk"
 [[ -f "$CANDIDATE" ]] || die "bundletool made no universal APK."
 
 signed_by_release_key() {
-  "$BUILD_TOOLS/apksigner" verify --print-certs "$1" 2>/dev/null | grep -i "$EXPECTED_SIGNER" >/dev/null
+  "$BUILD_TOOLS/apksigner" verify --print-certs "$1" 2>/dev/null |
+    grep -ix "Signer #1 certificate SHA-256 digest: $EXPECTED_SIGNER" >/dev/null
 }
 badging() { "$BUILD_TOOLS/aapt2" dump badging "$1" | sed -n 1p }
 version_of() { badging "$1" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" }

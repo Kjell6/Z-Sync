@@ -21,6 +21,9 @@ class WhatsNewItem(val icon: ImageVector, @StringRes val title: Int, @StringRes 
 object WhatsNewRelease {
     const val VERSION = "2.1"
 
+    /** This release's notes on GitHub, every change and fix. */
+    const val changelogURL = "https://github.com/Kjell6/Tara-Browser/releases/tag/v$VERSION"
+
     val items: List<WhatsNewItem>
         get() = listOf(
             WhatsNewItem(Icons.Outlined.Widgets, R.string.whats_new_widgets, R.string.whats_new_widgets_detail),

@@ -2274,6 +2274,16 @@
         }
       }
     },
+    "whats_new.changelog": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See full changelog"
+          }
+        }
+      }
+    },
     "whats_new.default.title": {
       "localizations": {
         "en": {

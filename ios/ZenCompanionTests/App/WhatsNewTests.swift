@@ -64,4 +64,16 @@ final class WhatsNewTests: XCTestCase {
             XCTAssertNotNil(UIImage(systemName: item.symbol), item.symbol)
         }
     }
+
+    func testALeftDefaultPageWaitsUntilShown() {
+        let preferences = FakePreferences()
+        let store = WhatsNewStore(preferences: preferences, currentVersion: "2.1", release: release)
+        XCTAssertFalse(store.defaultPagePending)
+
+        store.setDefaultPagePending(true)
+        XCTAssertTrue(WhatsNewStore(preferences: preferences, currentVersion: "2.1", release: release).defaultPagePending)
+
+        store.setDefaultPagePending(false)
+        XCTAssertFalse(store.defaultPagePending)
+    }
 }

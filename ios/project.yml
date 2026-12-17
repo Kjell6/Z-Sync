@@ -239,6 +239,9 @@ targets:
       - path: ../shared/contract/http
         name: ContractHTTP
         buildPhase: resources
+      - path: ../shared/contract/protection
+        name: ContractProtection
+        buildPhase: resources
       - path: Config/Tips.storekit
         buildPhase: resources
     dependencies:

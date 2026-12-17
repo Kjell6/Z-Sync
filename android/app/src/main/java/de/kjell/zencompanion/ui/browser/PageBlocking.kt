@@ -7,6 +7,7 @@ import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.BlockResourceType
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.LinkCleaner
 import de.kjell.zencompanion.data.CookieBannerMode
 import de.kjell.zencompanion.data.blockingSiteKey
 import java.io.IOException
@@ -66,7 +67,8 @@ class PageBlocker(
     fun pageStarted(url: String, isReload: Boolean = true) {
         val withoutFragment = url.substringBefore('#')
         if (!isReload && withoutFragment == pageUrl) return
-        if (originalPage != null && originalPage != withoutFragment) originalPage = null
+        // HTTPS-only may load the page shown as the original over https://.
+        if (originalPage?.let { LinkCleaner.sameOrUpgraded(it, withoutFragment) } == false) originalPage = null
         pageUrl = withoutFragment
         pageHost = runCatching { Uri.parse(url).host }.getOrNull()
         val current = documents.incrementAndGet()

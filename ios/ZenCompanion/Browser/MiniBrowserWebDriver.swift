@@ -109,6 +109,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page load (and its server redirects) is under way. Redirects while
     /// a page loads are part of reaching it, never blocked.
     private var navigationInFlight = false
+    /// The cleaned address this driver loads in place of a link. It is the
+    /// link's own navigation, which the redirect rule already let through.
+    private var cleanedLoad: URL?
     /// Whether the document that committed came in under the reader's
     /// certificate exception, as its own trust said at the commit.
     private var committedDocumentUnderCertificateException = false
@@ -624,21 +627,53 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 MainActor.assumeIsolated { model?.peekingLink = nil }
             }
         }
-        if navigationAction.targetFrame?.isMainFrame == true,
+        let ownCleanedLoad = cleanedLoad.map { own in
+            navigationAction.request.url.map { LinkCleaner.sameAddress(own.absoluteString, $0.absoluteString) } ?? false
+        } ?? false
+        if ownCleanedLoad { cleanedLoad = nil }
+        let blocksRedirect = { (target: URL) in
+            PopupBlocking.blocksRedirect(
+                from: webView.url,
+                to: target,
+                navigationInFlight: self.navigationInFlight,
+                pageFinishedAt: self.pageFinishedAt,
+                lastTouchAt: MainActor.assumeIsolated { (webView as? MiniBrowserWebView)?.lastTouchAt ?? 0 },
+                appLoadAt: MainActor.assumeIsolated { self.model?.appLoadAt ?? 0 },
+                now: CACurrentMediaTime()
+            )
+        }
+        if !ownCleanedLoad,
+           navigationAction.targetFrame?.isMainFrame == true,
            navigationAction.navigationType == .other,
            let url = navigationAction.request.url,
            BrowserNavigationPolicy.loadsInWebView(url),
-           PopupBlocking.blocksRedirect(
-               from: webView.url,
-               to: url,
-               navigationInFlight: navigationInFlight,
-               pageFinishedAt: pageFinishedAt,
-               lastTouchAt: MainActor.assumeIsolated { (webView as? MiniBrowserWebView)?.lastTouchAt ?? 0 },
-               appLoadAt: MainActor.assumeIsolated { model?.appLoadAt ?? 0 },
-               now: CACurrentMediaTime()
-           ) {
+           blocksRedirect(url) {
             MainActor.assumeIsolated { model?.showBlockedNavigation(to: url, popup: false) }
             decisionHandler(.cancel, preferences)
+            return
+        }
+        // Tracking parameters, redirect links and AMP viewers come off before
+        // the page loads; the cleaned address comes back through here, so
+        // HTTPS-only mode still sees it. Loaded here for the same reason as
+        // the upgrade below.
+        if navigationAction.targetFrame?.isMainFrame == true,
+           navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .other,
+           navigationAction.request.httpMethod == nil || navigationAction.request.httpMethod == "GET",
+           let url = navigationAction.request.url,
+           BrowserNavigationPolicy.loadsInWebView(url),
+           let cleaned = MainActor.assumeIsolated({ model?.cleanedLink(for: url) }) {
+            decisionHandler(.cancel, preferences)
+            // A redirect link the page followed on its own is judged by where
+            // it leads, as if the page went there itself.
+            if navigationAction.navigationType == .other, blocksRedirect(cleaned) {
+                MainActor.assumeIsolated {
+                    model?.cleanedLinkBlocked()
+                    model?.showBlockedNavigation(to: cleaned, popup: false)
+                }
+                return
+            }
+            cleanedLoad = cleaned
+            webView.load(URLRequest(url: cleaned))
             return
         }
         // HTTPS-only mode: the page loads anew over HTTPS. Loaded here, not
@@ -649,6 +684,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
            let url = navigationAction.request.url,
            let secure = MainActor.assumeIsolated({ model?.httpsUpgrade(for: url) }) {
             decisionHandler(.cancel, preferences)
+            // The cleaned link's own load keeps its standing over HTTPS.
+            if ownCleanedLoad { cleanedLoad = secure }
             webView.load(URLRequest(url: secure))
             return
         }

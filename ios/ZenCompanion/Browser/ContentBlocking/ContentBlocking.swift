@@ -554,13 +554,20 @@ final class ContentBlocker {
         if ruleLists.isEmpty { ruleLists = restored }
         // Checked after the look-up: a load may publish while it runs.
         // Rules from a list that is no longer selected stay unused.
-        let sources = preferences.string(Keys.compiledCosmeticSources, scope: .standard)
-            .map { Set($0.split(separator: "\n").map(String.init)) }
+        // The sources' first line names the stylesheet they describe. Without
+        // any, the stylesheet predates regional lists and holds EasyList only;
+        // with another name, a save was cut short and the sources are unknown.
+        let identifier = preferences.string(Keys.compiledCosmetic, scope: .standard)
+        let storedSources = preferences.string(Keys.compiledCosmeticSources, scope: .standard)
+            .map { $0.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
+        let sourcesMatch = storedSources.map { $0.first == identifier } ?? true
+        let sources = storedSources.map { Set($0.dropFirst()) }
         func stillSelected() -> Bool {
             let selected = Set(FilterList.all.filter { $0.category == .ads && settings.isListActive($0) }.map(\.id))
             return sources.map { $0.isSubset(of: selected) } ?? true
         }
-        if let identifier = preferences.string(Keys.compiledCosmetic, scope: .standard),
+        if let identifier,
+           sourcesMatch,
            stillSelected(),
            let ruleList = await store.lookUp(identifier),
            cosmeticRuleList == nil,
@@ -764,11 +771,15 @@ final class ContentBlocker {
         if let compiledCosmetic {
             cosmeticRuleList = compiledCosmetic
             cosmeticSources = adSources
+            // Sources first: cut short here, they name a stylesheet that
+            // isn't stored, and the old one is not restored with them.
+            let sourceLines = [compiledCosmetic.identifier ?? ""] + adSources.sorted()
+            preferences.setString(sourceLines.joined(separator: "\n"), Keys.compiledCosmeticSources, scope: .standard)
             preferences.setString(compiledCosmetic.identifier, Keys.compiledCosmetic, scope: .standard)
-            preferences.setString(adSources.sorted().joined(separator: "\n"), Keys.compiledCosmeticSources, scope: .standard)
         } else if clearsCosmetic {
             cosmeticRuleList = nil
             cosmeticSources = nil
+            // The stylesheet first, so its sources never go missing alone.
             preferences.remove(Keys.compiledCosmetic, scope: .standard)
             preferences.remove(Keys.compiledCosmeticSources, scope: .standard)
         }

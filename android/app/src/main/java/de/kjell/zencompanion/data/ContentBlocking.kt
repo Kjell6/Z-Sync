@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -413,7 +414,6 @@ object ContentBlocking {
     private var appContext: Context? = null
     private var store: ContentBlockingStore? = null
     private val updateMutex = Mutex()
-    private val refreshPending = java.util.concurrent.atomic.AtomicBoolean(false)
     private var observingForeground = false
 
     private val _settings = MutableStateFlow(ContentBlockingSettings())
@@ -571,16 +571,12 @@ object ContentBlocking {
      * file was written.
      */
     private suspend fun updateIfDue(context: Context, store: ContentBlockingStore) {
-        // Nothing to keep current while both list switches are off.
-        val settings = _settings.value
-        if (!settings.ads && !settings.trackers) return
-        if (!updateMutex.tryLock()) {
-            // The running batch has its own list, e.g. without a regional
-            // list just turned on: one more round follows it.
-            refreshPending.set(true)
-            return
-        }
-        try {
+        // One batch at a time. A call that waited reads the settings now, so
+        // a regional list turned on while the last batch ran is fetched too.
+        updateMutex.withLock {
+            val settings = _settings.value
+            // Nothing to keep current while both list switches are off.
+            if (!settings.ads && !settings.trackers) return
             val now = System.currentTimeMillis()
             // Each list is decided alone: the one that failed is retried, the
             // one checked a minute ago waits for tomorrow.
@@ -588,10 +584,7 @@ object ContentBlocking {
             val due = active.filter { FilterListUpdates.isDue(store.listState(it.id).checkedAt, now) }
             if (due.isEmpty()) return
             if (downloadDue(context, store, due, now)) loadLists(context)
-        } finally {
-            updateMutex.unlock()
         }
-        if (refreshPending.getAndSet(false)) updateIfDue(context, store)
     }
 
     /**

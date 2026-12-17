@@ -253,6 +253,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -476,6 +477,10 @@ fun MiniBrowserScreen(
     var pullPassedPoint by remember { mutableStateOf(false) }
     /** Why pinning a page from the overview failed. */
     var pinErrorRes by remember { mutableStateOf<Int?>(null) }
+    /** A card's page whose bookmark sheet the overview hosts (not the page on screen). */
+    var cardBookmarkSession by remember { mutableStateOf<PageSession?>(null) }
+    /** A card's page being sent to another device, address and title. */
+    var cardSendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmCloseAll by remember { mutableStateOf(false) }
     var plusMenuOpen by remember { mutableStateOf(false) }
     /** The card the page stands in for; it shows once the page lands. */
@@ -1194,6 +1199,17 @@ fun MiniBrowserScreen(
                             }
                         },
                         onShare = { page -> shareUrl(context, page.url, page.title) },
+                        onBookmark = { page ->
+                            pages.session(page.id)?.let { card ->
+                                card.viewModel.installBookmarks(liveBookmarkStore(context.applicationContext))
+                                card.viewModel.beginBookmark()
+                                // The page on screen hosts its own sheet.
+                                if (card.id != session?.id) cardBookmarkSession = card
+                            }
+                        },
+                        onSendToDevice = { page ->
+                            cardSendTarget = page.url to PageTitle.headline(page.title, page.url)
+                        },
                     )
                 }
             }
@@ -1303,6 +1319,29 @@ fun MiniBrowserScreen(
                         Text(stringResource(R.string.common_cancel))
                     }
                 },
+            )
+        }
+
+        // Once the card is the page on screen, that page's own host has its
+        // draft: only one sheet ever shows for it.
+        cardBookmarkSession?.takeIf { it.id != session?.id }?.let { card ->
+            val lock by PrivateTabLock.state.collectAsState()
+            BrowserBookmarkSheetHost(card.viewModel, lock.isLocked(card.privateLockId))
+            // Once its sheet is gone the card hands the host back: should the
+            // page come on screen later, its own screen hosts the next one.
+            LaunchedEffect(card) {
+                card.viewModel.bookmarkDraft.dropWhile { it == null }.first { it == null }
+                cardBookmarkSession = null
+            }
+        }
+
+        cardSendTarget?.let { target ->
+            SendToDeviceSheet(
+                provider = sendTabProvider,
+                url = target.first,
+                title = target.second,
+                onDismiss = { cardSendTarget = null },
+                onSent = { cardSendTarget = null },
             )
         }
 
@@ -2972,10 +3011,6 @@ private fun BrowserPageScreen(
                     hitMenu = null
                     pages.capture(session)
                     pages.open(link, openerId = session.id)
-                },
-                onCopy = {
-                    hitMenu = null
-                    copyLink(context, link)
                 },
                 onShare = {
                     hitMenu = null

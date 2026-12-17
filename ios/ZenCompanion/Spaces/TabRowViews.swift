@@ -94,6 +94,11 @@ struct TabRow: View {
                 Label(String(localized: "tabs.move"), systemImage: "folder")
             }
         }
+        if let url = tab.shareURL {
+            SwiftUI.ShareLink(item: url) {
+                Label(String(localized: "browser.share"), systemImage: "square.and.arrow.up")
+            }
+        }
         if deletable {
             Button(role: .destructive) {
                 Task { await remove() }
@@ -363,5 +368,15 @@ extension View {
             .contentShape(.contextMenuPreview, shape)
             .contentShape(.dragPreview, shape)
             .padding(.horizontal, -10)
+    }
+}
+
+extension ZenTab {
+    /// The tab's address as a web link the share sheet can send; nil for
+    /// anything else (a blank tab, an internal page).
+    var shareURL: URL? {
+        guard let url = URL(string: url),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
     }
 }

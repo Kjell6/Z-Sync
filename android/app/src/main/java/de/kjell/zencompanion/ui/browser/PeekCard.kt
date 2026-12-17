@@ -774,10 +774,6 @@ fun SpacePeekOverlay(
                     hitMenu = null
                     peek.webView?.loadUrl(link)
                 },
-                onCopy = {
-                    hitMenu = null
-                    copyLink(context, link)
-                },
                 onShare = {
                     hitMenu = null
                     shareUrl(context, link, state.currentTitle)

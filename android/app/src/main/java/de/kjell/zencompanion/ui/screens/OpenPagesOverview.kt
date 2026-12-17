@@ -42,7 +42,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Schedule
@@ -109,6 +111,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
@@ -116,11 +119,13 @@ import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.PageSession
+import de.kjell.zencompanion.ui.browser.PrivateTabLock
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
 import de.kjell.zencompanion.ui.components.ZenIconView
 import de.kjell.zencompanion.ui.motion.DragValue
+import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.NebelwaldBackground
 import de.kjell.zencompanion.ui.theme.PrivatePageDark
@@ -326,6 +331,10 @@ internal fun OpenPagesOverview(
     onOpen: (OpenPage) -> Unit,
     onPin: (OpenPage, PinDestination) -> Unit,
     onShare: (OpenPage) -> Unit,
+    /** Opens the bookmark sheet for a card's page. */
+    onBookmark: (OpenPage) -> Unit,
+    /** Opens the device list for a card's page. */
+    onSendToDevice: (OpenPage) -> Unit,
 ) {
     val zen = LocalZenColors.current
     val context = LocalContext.current
@@ -383,10 +392,13 @@ internal fun OpenPagesOverview(
             bottomBandPx = bottomBandPx,
             spaces = spaces,
             canPin = signedIn && spaces.isNotEmpty(),
+            signedIn = signedIn,
             pinsIntoFolders = saveKind == SaveKind.PINNED,
             onOpen = onOpen,
             onPin = onPin,
             onShare = onShare,
+            onBookmark = onBookmark,
+            onSendToDevice = onSendToDevice,
         )
         return
     }
@@ -821,6 +833,8 @@ internal fun OpenPagesOverview(
                         },
                         onPin = { onPin(page, it) },
                         onShare = { onShare(page) },
+                        onBookmark = { onBookmark(page) },
+                        onSendToDevice = sendToDevice(page, signedIn) { onSendToDevice(page) },
                         modifier = Modifier
                             .zIndex(index.toFloat())
                             .graphicsLayer {
@@ -920,10 +934,16 @@ private fun OpenPagesGrid(
     spaces: List<ZenSpaces.ZenSpace>,
     /** Signed in and with spaces, the menu offers "Pin to space". */
     canPin: Boolean,
+    /** Signed in: a web page's menu offers "Send to Device". */
+    signedIn: Boolean,
     pinsIntoFolders: Boolean,
     onOpen: (OpenPage) -> Unit,
     onPin: (OpenPage, PinDestination) -> Unit,
     onShare: (OpenPage) -> Unit,
+    /** Opens the bookmark sheet for a card's page. */
+    onBookmark: (OpenPage) -> Unit,
+    /** Opens the device list for a card's page. */
+    onSendToDevice: (OpenPage) -> Unit,
 ) {
     val zen = LocalZenColors.current
     val density = LocalDensity.current
@@ -1020,6 +1040,8 @@ private fun OpenPagesGrid(
                         },
                         onPin = { destination -> onPin(page, destination) },
                         onShare = { onShare(page) },
+                        onBookmark = { onBookmark(page) },
+                        onSendToDevice = sendToDevice(page, signedIn) { onSendToDevice(page) },
                         onClose = {
                             menuCardId = null
                             pages.close(page.id)
@@ -1159,10 +1181,12 @@ private fun GridPageCard(
     onOpen: () -> Unit,
     onPin: (PinDestination) -> Unit,
     onShare: () -> Unit,
+    onBookmark: () -> Unit,
+    /** Null when the page cannot be sent: signed out, private, not a web page. */
+    onSendToDevice: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     val zen = LocalZenColors.current
-    val context = LocalContext.current
     val surface = MaterialTheme.colorScheme.surface
     val session = remember(page.id) { pages.session(page.id) }
     val title = when {
@@ -1324,13 +1348,19 @@ private fun GridPageCard(
                     onMenuDismiss()
                     onPin(destination)
                 },
-                onCopy = {
-                    onMenuDismiss()
-                    copyLink(context, page.url)
-                },
                 onShare = {
                     onMenuDismiss()
                     onShare()
+                },
+                onBookmark = {
+                    onMenuDismiss()
+                    onBookmark()
+                },
+                onSendToDevice = onSendToDevice?.let { send ->
+                    {
+                        onMenuDismiss()
+                        send()
+                    }
                 },
                 onClose = onClose,
             )
@@ -1386,10 +1416,12 @@ private fun OpenPageCard(
     onClose: () -> Unit,
     onPin: (PinDestination) -> Unit,
     onShare: () -> Unit,
+    onBookmark: () -> Unit,
+    /** Null when the page cannot be sent: signed out, private, not a web page. */
+    onSendToDevice: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
-    val context = LocalContext.current
     val title = when {
         // A private page keeps its site to itself: one name for all of them.
         page.isPrivate -> stringResource(R.string.kept_private_tab)
@@ -1532,13 +1564,19 @@ private fun OpenPageCard(
                 onMenuDismiss()
                 onPin(destination)
             },
-            onCopy = {
-                onMenuDismiss()
-                copyLink(context, page.url)
-            },
             onShare = {
                 onMenuDismiss()
                 onShare()
+            },
+            onBookmark = {
+                onMenuDismiss()
+                onBookmark()
+            },
+            onSendToDevice = onSendToDevice?.let { send ->
+                {
+                    onMenuDismiss()
+                    send()
+                }
             },
             onClose = onClose,
         )
@@ -1650,6 +1688,14 @@ private fun OpenPageShot(
     }
 }
 
+private enum class CardMenuRow { PIN, BOOKMARK, SHARE, SEND }
+
+/** The card's "Send to Device", where the page menu would offer it too. */
+private fun sendToDevice(page: OpenPage, signedIn: Boolean, send: () -> Unit): (() -> Unit)? =
+    send.takeIf {
+        SendToDeviceMenu.isVisible(signedIn = signedIn, isPrivate = page.privateProfile != null, url = page.url)
+    }
+
 /** Long press. Pin to space offers each space and, for a pin, its folders. */
 @Composable
 private fun PageCardMenu(
@@ -1660,10 +1706,21 @@ private fun PageCardMenu(
     pinsIntoFolders: Boolean,
     onDismiss: () -> Unit,
     onPin: (PinDestination) -> Unit,
-    onCopy: () -> Unit,
     onShare: () -> Unit,
+    onBookmark: () -> Unit,
+    onSendToDevice: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val lock by PrivateTabLock.state.collectAsState()
+    // A locked private card keeps its page under the cover: no sheet for it.
+    // (A popup's lock is its opener's; asking by the page's own id errs on hiding.)
+    val locked = page.privateProfile != null && lock.isLocked(page.id)
+    // Read once per opening: the switches live in the preferences.
+    val showsBookmark = remember(expanded, page.url) {
+        expanded && SendToDeviceMenu.isWebAddress(page.url) &&
+            BookmarksSaving.effectiveSources(context).isNotEmpty()
+    } && !locked
     var pinning by remember(expanded) { mutableStateOf(false) }
     ZenMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (pinning) {
@@ -1711,43 +1768,60 @@ private fun PageCardMenu(
         }
         val hasUrl = page.url.isNotEmpty()
         val showsPin = hasUrl && canPin
-        val actionCount = (if (showsPin) 1 else 0) + (if (hasUrl) 2 else 0)
-        if (actionCount > 0) {
-            val pinIndex = 0
-            val copyIndex = if (showsPin) 1 else 0
-            val shareIndex = copyIndex + 1
+        // Pin, Bookmark, Share, Send to Device: each only where it can act.
+        val rows = buildList {
+            if (showsPin) add(CardMenuRow.PIN)
+            if (hasUrl && showsBookmark) add(CardMenuRow.BOOKMARK)
+            if (hasUrl) add(CardMenuRow.SHARE)
+            if (hasUrl && onSendToDevice != null) add(CardMenuRow.SEND)
+        }
+        if (rows.isNotEmpty()) {
             ZenMenuGroup(index = 0, count = 2) {
-                if (showsPin) {
-                    ZenMenuItem(
-                        text = { Text(stringResource(R.string.kept_pin_to_space)) },
-                        onClick = { pinning = true },
-                        index = pinIndex,
-                        count = actionCount,
-                        enabled = spaces.isNotEmpty(),
-                        leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
-                        trailingContent = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = null,
-                            )
-                        },
-                    )
-                }
-                if (hasUrl) {
-                    ZenMenuItem(
-                        text = { Text(stringResource(R.string.kept_copy_link)) },
-                        onClick = onCopy,
-                        index = copyIndex,
-                        count = actionCount,
-                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
-                    )
-                    ZenMenuItem(
-                        text = { Text(stringResource(R.string.browser_share)) },
-                        onClick = onShare,
-                        index = shareIndex,
-                        count = actionCount,
-                        leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
-                    )
+                rows.forEachIndexed { index, row ->
+                    when (row) {
+                        CardMenuRow.PIN -> ZenMenuItem(
+                            // Folders only for a pin: otherwise the save lands as a normal tab.
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (pinsIntoFolders) R.string.kept_pin_to_space else R.string.kept_save_to_space,
+                                    ),
+                                )
+                            },
+                            onClick = { pinning = true },
+                            index = index,
+                            count = rows.size,
+                            enabled = spaces.isNotEmpty(),
+                            leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                        CardMenuRow.BOOKMARK -> ZenMenuItem(
+                            text = { Text(stringResource(R.string.bookmark_add_to)) },
+                            onClick = onBookmark,
+                            index = index,
+                            count = rows.size,
+                            leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                        )
+                        CardMenuRow.SHARE -> ZenMenuItem(
+                            text = { Text(stringResource(R.string.browser_share)) },
+                            onClick = onShare,
+                            index = index,
+                            count = rows.size,
+                            leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                        )
+                        CardMenuRow.SEND -> ZenMenuItem(
+                            text = { Text(stringResource(R.string.send_tab_title)) },
+                            onClick = { onSendToDevice?.invoke() },
+                            index = index,
+                            count = rows.size,
+                            leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null) },
+                        )
+                    }
                 }
             }
             ZenMenuGroupGap()
@@ -1791,7 +1865,6 @@ internal fun LinkMenu(
     canOpenInApp: Boolean,
     onOpenInApp: () -> Unit,
     onOpenInNewPage: () -> Unit,
-    onCopy: () -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit,
     /** What following the link is called here: a new page, or the same one. */
@@ -1809,7 +1882,7 @@ internal fun LinkMenu(
         },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                val linkActionCount = if (canOpenInApp) 4 else 3
+                val linkActionCount = if (canOpenInApp) 3 else 2
                 var linkActionIndex = 0
                 ZenMenuGroup(index = 0, count = if (menu.hasImageActions) 2 else 1) {
                     ZenMenuItem(
@@ -1828,12 +1901,6 @@ internal fun LinkMenu(
                             count = linkActionCount,
                         )
                     }
-                    ZenMenuItem(
-                        text = { Text(stringResource(R.string.kept_copy_link)) },
-                        onClick = onCopy,
-                        index = linkActionIndex++,
-                        count = linkActionCount,
-                    )
                     ZenMenuItem(
                         text = { Text(stringResource(R.string.browser_share)) },
                         onClick = onShare,

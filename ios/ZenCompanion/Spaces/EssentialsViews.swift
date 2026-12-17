@@ -85,6 +85,11 @@ private struct EssentialTile: View {
             } label: {
                 Label(String(localized: "tabs.rename"), systemImage: "pencil")
             }
+            if let url = tab.shareURL {
+                SwiftUI.ShareLink(item: url) {
+                    Label(String(localized: "browser.share"), systemImage: "square.and.arrow.up")
+                }
+            }
         }
         .alert(String(localized: "tabs.rename_title"), isPresented: $showingRename) {
             TextField(String(localized: "tabs.rename_placeholder"), text: $renameDraft)

@@ -99,6 +99,9 @@ final class SupporterStoreTests: XCTestCase {
         let preferences = FakePreferences()
         let switcher = FakeIconSwitcher()
         let store = SupporterStore(iconSwitcher: switcher, preferences: preferences)
+        // As at launch: without a Transaction.updates listener StoreKit warns
+        // on purchase and may not hand the result back.
+        store.start()
         await store.loadProducts()
         let smallest = try XCTUnwrap(store.tips.first)
         XCTAssertTrue(store.isLocked(extraIcon))

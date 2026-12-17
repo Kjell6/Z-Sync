@@ -3,6 +3,7 @@
 </p>
 
 <h1 align="center">Tara Browser</h1>
+<p align="center"><sub>(formerly Z-Sync)</sub></p>
 
 <p align="center">
   <b>Your calm way across the web.</b><br>

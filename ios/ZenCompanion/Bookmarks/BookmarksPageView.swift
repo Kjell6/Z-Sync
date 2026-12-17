@@ -616,16 +616,9 @@ struct BookmarksPageView: View {
     @ViewBuilder
     private func menu(for row: BookmarkRow) -> some View {
         if row.kind == .bookmark {
-            Button {
-                onOpen(row)
-            } label: {
-                Label(String(localized: "bookmarks.open"), systemImage: "safari")
-            }
-            if let url = row.url {
-                Button {
-                    UIPasteboard.general.string = url
-                } label: {
-                    Label(String(localized: "bookmarks.copy_link"), systemImage: "doc.on.doc")
+            if let url = row.url.flatMap(URL.init(string:)) {
+                SwiftUI.ShareLink(item: url) {
+                    Label(String(localized: "browser.share"), systemImage: "square.and.arrow.up")
                 }
             }
         }

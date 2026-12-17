@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -45,6 +46,8 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.rememberTilePress
+import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
+import de.kjell.zencompanion.webapp.shareUrl
 
 /**
  * Native Material 3 Essentials Grid.
@@ -101,6 +104,9 @@ private fun EssentialTile(
     val context = LocalContext.current
     val label = tab.displayTitle
     val renameText = stringResource(R.string.tabs_rename)
+    val shareText = stringResource(R.string.browser_share)
+    val offersShare = SendToDeviceMenu.isWebAddress(tab.url)
+    val menuCount = if (offersShare) 2 else 1
     var menuOpen by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
@@ -126,7 +132,12 @@ private fun EssentialTile(
             )
             .semantics {
                 contentDescription = label
-                customActions = listOf(CustomAccessibilityAction(renameText) { showRename = true; true })
+                customActions = buildList {
+                    add(CustomAccessibilityAction(renameText) { showRename = true; true })
+                    if (offersShare) {
+                        add(CustomAccessibilityAction(shareText) { shareUrl(context, tab.url, tab.displayTitle); true })
+                    }
+                }
             },
         shape = press.shape,
         // The dense grid keeps iOS's lighter 7% rim, not the card's.
@@ -169,8 +180,32 @@ private fun EssentialTile(
                             showRename = true
                         },
                         index = 0,
-                        count = 1,
+                        count = menuCount,
                     )
+                    if (offersShare) {
+                        ZenMenuItem(
+                            text = {
+                                Text(
+                                    shareText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                shareUrl(context, tab.url, tab.displayTitle)
+                            },
+                            index = 1,
+                            count = menuCount,
+                        )
+                    }
                 }
             }
         }

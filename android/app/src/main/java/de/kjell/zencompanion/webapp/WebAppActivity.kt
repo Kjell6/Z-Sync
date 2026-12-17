@@ -514,7 +514,6 @@ private fun HitMenu(
         onOpenInApp = {},
         openLabelRes = R.string.web_app_open_in_browser,
         onOpenInNewPage = act { onOpen(link) },
-        onCopy = act { copyLink(context, link) },
         onShare = act { onShare(link) },
         onSaveImage = act(onSaveImage),
         onOpenImageInNewPage = openImage,

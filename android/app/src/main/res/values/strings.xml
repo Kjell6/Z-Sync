@@ -302,7 +302,7 @@
     <string name="kept_empty_title">No open pages</string>
     <string name="kept_empty_message">Tap + to open a page.</string>
     <string name="kept_pin_to_space">Pin to space</string>
-    <string name="kept_copy_link">Copy link</string>
+    <string name="kept_save_to_space">Save to space</string>
     <string name="kept_close_page">Close page</string>
     <string name="kept_current_page">Current page</string>
     <string name="browser_copy_link">Copy Link</string>
@@ -370,8 +370,6 @@
     <string name="bookmarks_title">Bookmarks</string>
     <string name="bookmarks_empty_title">No Bookmarks Yet</string>
     <string name="bookmarks_empty_detail">Save a page from the browser menu or the share sheet.</string>
-    <string name="bookmarks_open">Open</string>
-    <string name="bookmarks_copy_link">Copy Link</string>
     <string name="bookmarks_rename">Rename</string>
     <string name="bookmarks_rename_bookmark_title">Rename Bookmark</string>
     <string name="bookmarks_rename_folder_title">Rename Folder</string>

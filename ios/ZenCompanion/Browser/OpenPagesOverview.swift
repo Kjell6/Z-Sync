@@ -290,6 +290,10 @@ struct OpenPagesOverview: View {
     /// Settings, from the deck's top trailing corner. Nil hides the button:
     /// screens without a settings sheet (the browser's own previews) keep none.
     var onOpenSettings: (() -> Void)?
+    /// Signed in to Mozilla: a page's menu can send it to another device.
+    var canSendToDevice = false
+    /// Opens the device list for a page's address and title. Nil offers no row.
+    var onSendToDevice: ((URL, String) -> Void)?
     var onOpen: (OpenPage) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -297,6 +301,8 @@ struct OpenPagesOverview: View {
     /// A pull into the spaces is under way (see `DrawerDragCancellation`).
     @GestureState private var pullingDrawer = false
     @State private var pinError: String?
+    /// The bookmark sheet a card's menu opened, with the page it saves.
+    @State private var bookmarkTarget: BookmarkTarget?
     /// The card in focus; between two whole numbers while the deck moves.
     @State private var focus: CGFloat
     /// Page ids, least recently used first, fixed when the deck comes up: like
@@ -355,6 +361,8 @@ struct OpenPagesOverview: View {
         topInset: CGFloat,
         bottomClearance: CGFloat,
         onOpenSettings: (() -> Void)? = nil,
+        canSendToDevice: Bool = false,
+        onSendToDevice: ((URL, String) -> Void)? = nil,
         onOpen: @escaping (OpenPage) -> Void
     ) {
         self.pages = pages
@@ -370,6 +378,8 @@ struct OpenPagesOverview: View {
         self.topInset = topInset
         self.bottomClearance = bottomClearance
         self.onOpenSettings = onOpenSettings
+        self.canSendToDevice = canSendToDevice
+        self.onSendToDevice = onSendToDevice
         self.onOpen = onOpen
         let ordered = pages.deckOrder.filter { $0.id != excludedCardID }
         _order = State(initialValue: ordered.map(\.id))
@@ -472,6 +482,9 @@ struct OpenPagesOverview: View {
             Button("common.done", role: .cancel) {}
         } message: {
             Text(pinError ?? "")
+        }
+        .sheet(item: $bookmarkTarget) { target in
+            BrowserBookmarkSheet(draft: target.draft, model: target.model, scheme: scheme)
         }
     }
 
@@ -1061,21 +1074,23 @@ struct OpenPagesOverview: View {
                     }
                 } label: {
                     Label {
-                        Text("kept.pin_to_space")
+                        // A save as a normal tab reads as one, as the browser's own Save does.
+                        Text(saveKind == .normal ? "kept.save_to_space" : "kept.pin_to_space")
                     } icon: {
                         Image(systemName: "pin")
                     }
                 }
             }
 
-            Button {
-                UIPasteboard.general.url = url
-                AppServices.haptics.selectionChanged()
-            } label: {
-                Label {
-                    Text("kept.copy_link")
-                } icon: {
-                    Image(systemName: "link")
+            if page.model.canBookmarkPage, !BookmarksSaving.effectiveSources().isEmpty {
+                Button {
+                    beginBookmark(page)
+                } label: {
+                    Label {
+                        Text("bookmark.add")
+                    } icon: {
+                        Image(systemName: "bookmark")
+                    }
                 }
             }
 
@@ -1084,6 +1099,19 @@ struct OpenPagesOverview: View {
                     Text("browser.share")
                 } icon: {
                     Image(systemName: "square.and.arrow.up")
+                }
+            }
+
+            if let onSendToDevice,
+               SendToDeviceMenu.isVisible(signedIn: canSendToDevice, isPrivate: page.model.isPrivate, url: url) {
+                Button {
+                    onSendToDevice(url, page.model.pageTitle)
+                } label: {
+                    Label {
+                        Text("send_tab.title")
+                    } icon: {
+                        Image(systemName: "laptopcomputer.and.iphone")
+                    }
                 }
             }
         }
@@ -1124,6 +1152,15 @@ struct OpenPagesOverview: View {
         var target = focus.rounded()
         if CGFloat(index) < target { target -= 1 }
         return min(CGFloat(max(0, count - 2)), max(0, target))
+    }
+
+    /// The bookmark sheet for a card's page, as the page's own Save opens it.
+    private func beginBookmark(_ page: OpenPage) {
+        Task { @MainActor in
+            guard let draft = await page.model.prepareBookmarkDraft(),
+                  !PrivateTabLock.shared.isLocked(page: page.model.privateLockID) else { return }
+            bookmarkTarget = BookmarkTarget(draft: draft, model: page.model)
+        }
     }
 
     /// Once the page belongs to a space it leaves the list; a failed write
@@ -1472,4 +1509,11 @@ private struct OptionalDrawerDragCancellation: ViewModifier {
             content
         }
     }
+}
+
+/// A card's page and the bookmark sheet's starting point for it.
+private struct BookmarkTarget: Identifiable {
+    let draft: MiniBrowserModel.BookmarkDraft
+    let model: MiniBrowserModel
+    var id: UUID { draft.id }
 }

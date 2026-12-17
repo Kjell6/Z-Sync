@@ -36,15 +36,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -143,6 +142,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.rowTitleMaxLines
 import de.kjell.zencompanion.util.Haptics
+import de.kjell.zencompanion.webapp.shareUrl
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.ui.theme.zenSelectedListItemColors
 import kotlinx.coroutines.delay
@@ -439,7 +439,6 @@ internal fun BookmarksPage(
                                         else -> Unit
                                     }
                                 },
-                                onOpen = { onOpenUrl(row.url.orEmpty(), row.title.ifBlank { null }) },
                                 onRename = { renaming = row },
                                 onMove = { moving = row },
                                 onDelete = {
@@ -676,7 +675,6 @@ private fun BookmarkListRow(
     onGapPositioned: (BookmarkDropZone, Rect) -> Unit,
     onGapGone: (BookmarkDropZone) -> Unit,
     onTap: () -> Unit,
-    onOpen: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -707,7 +705,7 @@ private fun BookmarkListRow(
     val canMove = state.canMove(row)
     val canDelete = state.canDelete(row)
     val canAddSubfolder = state.canAddFolders && isFolder
-    val menuCount = (if (isBookmark) 2 else 0) +
+    val menuCount = (if (isBookmark) 1 else 0) +
         (if (canRename) 1 else 0) +
         (if (canAddSubfolder) 1 else 0) +
         (if (canMove) 1 else 0) + (if (canDelete) 1 else 0)
@@ -982,21 +980,11 @@ private fun BookmarkListRow(
                 var itemIndex = 0
                 if (isBookmark) {
                     ZenMenuItem(
-                        text = { Text(stringResource(R.string.bookmarks_open)) },
-                        leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.OpenInNew) },
+                        text = { Text(stringResource(R.string.browser_share)) },
+                        leadingIcon = { MenuIcon(Icons.Outlined.Share) },
                         onClick = {
                             menuOpen = false
-                            onOpen()
-                        },
-                        index = itemIndex++,
-                        count = menuCount,
-                    )
-                    ZenMenuItem(
-                        text = { Text(stringResource(R.string.bookmarks_copy_link)) },
-                        leadingIcon = { MenuIcon(Icons.Outlined.ContentCopy) },
-                        onClick = {
-                            menuOpen = false
-                            copyBookmarkLink(context, row.url.orEmpty())
+                            row.url?.takeIf { it.isNotBlank() }?.let { shareUrl(context, it, row.title) }
                         },
                         index = itemIndex++,
                         count = menuCount,
@@ -1324,7 +1312,3 @@ private fun BookmarkMoveDialog(
     )
 }
 
-private fun copyBookmarkLink(context: Context, url: String) {
-    if (url.isBlank()) return
-    copyLink(context, url)
-}

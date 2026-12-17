@@ -387,16 +387,6 @@
         }
       }
     },
-    "bookmarks.copy_link": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy Link"
-          }
-        }
-      }
-    },
     "bookmarks.create": {
       "localizations": {
         "en": {
@@ -463,16 +453,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Folder Name"
-          }
-        }
-      }
-    },
-    "bookmarks.open": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open"
           }
         }
       }
@@ -4706,16 +4686,6 @@
         }
       }
     },
-    "kept.copy_link": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy link"
-          }
-        }
-      }
-    },
     "kept.current_page": {
       "localizations": {
         "en": {
@@ -4762,6 +4732,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pin to space"
+          }
+        }
+      }
+    },
+    "kept.save_to_space": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to space"
           }
         }
       }

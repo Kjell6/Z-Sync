@@ -341,14 +341,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                             model.host?.openInNewPage(url, from: model)
                         }
                     }
-                    let copy = UIAction(
-                        title: String(localized: "browser.copy_link"),
-                        image: UIImage(systemName: "link")
-                    ) { _ in
-                        MainActor.assumeIsolated {
-                            model.copyLink(url)
-                        }
-                    }
                     let share = UIAction(
                         title: String(localized: "browser.share"),
                         image: UIImage(systemName: "square.and.arrow.up")
@@ -358,7 +350,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                         }
                     }
                     return UIMenu(
-                        children: [open, copy, share]
+                        children: [open, share]
                             + BrowserImageMenuActions.kept(from: suggested)
                     )
                 }

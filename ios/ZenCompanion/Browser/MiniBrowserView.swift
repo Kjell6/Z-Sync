@@ -1091,6 +1091,8 @@ struct MiniBrowserView: View {
             bottomClearance: MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
                 + chromeBottomPadding + 10,
             onOpenSettings: onOpenSettings,
+            canSendToDevice: canSave,
+            onSendToDevice: { url, title in sendTabTarget = SendTabTarget(url: url, title: title) },
             onOpen: closeOverview(to:)
         )
     }

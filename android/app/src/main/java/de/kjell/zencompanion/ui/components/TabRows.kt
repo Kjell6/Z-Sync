@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -68,6 +69,8 @@ import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import de.kjell.zencompanion.ui.theme.rowTitleMaxLines
 import de.kjell.zencompanion.ui.theme.zenSelectedListItemColors
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
+import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
+import de.kjell.zencompanion.webapp.shareUrl
 
 internal fun displayTitle(tab: ZenSpaces.ZenTab): String = tab.displayTitle
 
@@ -294,6 +297,8 @@ fun TabRow(
     val renameText = stringResource(R.string.tabs_rename)
     val moveText = stringResource(R.string.tabs_move)
     val pinText = stringResource(R.string.tabs_pin)
+    val shareText = stringResource(R.string.browser_share)
+    val offersShare = SendToDeviceMenu.isWebAddress(tab.url)
     val titleText = displayTitle(tab)
     val folderFallback = stringResource(R.string.tabs_folder)
     val rootFallback = stringResource(R.string.share_workspace)
@@ -327,6 +332,9 @@ fun TabRow(
                     if (TabPin.offersPin(isNormalTab)) add(CustomAccessibilityAction(pinText) { onPin(); true })
                     add(CustomAccessibilityAction(renameText) { showRename = true; true })
                     if (offersMove) add(CustomAccessibilityAction(moveText) { showMove = true; true })
+                    if (offersShare) {
+                        add(CustomAccessibilityAction(shareText) { shareUrl(context, tab.url, tab.displayTitle); true })
+                    }
                     if (deletable) add(CustomAccessibilityAction(deleteText) { onDelete(); true })
                 }
             },
@@ -365,7 +373,7 @@ fun TabRow(
         ) {
             val offersPin = TabPin.offersPin(isNormalTab)
             val itemCount = (if (offersPin) 1 else 0) + 1 +
-                (if (offersMove) 1 else 0) + (if (deletable) 1 else 0)
+                (if (offersMove) 1 else 0) + (if (offersShare) 1 else 0) + (if (deletable) 1 else 0)
             ZenMenuGroup(index = 0, count = 1) {
                 var itemIndex = 0
                 if (offersPin) {
@@ -433,6 +441,30 @@ fun TabRow(
                         onClick = {
                             menuOpen = false
                             showMove = true
+                        },
+                        index = itemIndex++,
+                        count = itemCount,
+                    )
+                }
+                if (offersShare) {
+                    ZenMenuItem(
+                        text = {
+                            Text(
+                                shareText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            shareUrl(context, tab.url, tab.displayTitle)
                         },
                         index = itemIndex++,
                         count = itemCount,

@@ -2030,13 +2030,6 @@ final class MiniBrowserModel {
         return true
     }
 
-    /// Copies a link the page's context menu offers, not only this page's own
-    /// address.
-    func copyLink(_ url: URL) {
-        UIPasteboard.general.url = url
-        haptics.selectionChanged()
-    }
-
     /// The system share sheet for one link, from a long press: the page's own
     /// share also offers Print, which a link has no form of.
     func presentShare(link url: URL) {

@@ -8,8 +8,9 @@ struct WhatsNewSheet: View {
 
     private enum Page { case notes, defaultBrowser }
 
-    @State private var page: Page = .notes
-    @State private var offersDefaultBrowser = !DefaultBrowser().isKnownDefault()
+    /// Left before the default-browser page last time: it comes alone.
+    @State private var page: Page = WhatsNewStore().defaultPagePending ? .defaultBrowser : .notes
+    @State private var offersDefaultBrowser = Self.forcesDefaultBrowserPage || !DefaultBrowser().isKnownDefault()
     /// The reader went to the system's Default Apps page from here.
     @State private var choosingDefaultBrowser = false
     /// They came back and the app could not see a yes.
@@ -40,14 +41,39 @@ struct WhatsNewSheet: View {
         .frame(maxWidth: .infinity)
         .background { OnboardingBackdrop().ignoresSafeArea() }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .onAppear { offersDefaultBrowser = !DefaultBrowser().current() }
+        .onAppear {
+            offersDefaultBrowser = Self.forcesDefaultBrowserPage || !DefaultBrowser().current()
+            notePendingDefaultPage()
+        }
+        .onChange(of: page) { _, _ in notePendingDefaultPage() }
         .onReturnFromDefaultBrowserSettings(away: $choosingDefaultBrowser) { isDefault in
             returnedFromSettings = true
             if isDefault { dismiss() }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        // While the default-browser page still follows, a swipe would throw
+        // it away unseen: Continue is the only way on.
+        .presentationDragIndicator(holdsSecondPage ? .hidden : .visible)
+        .interactiveDismissDisabled(holdsSecondPage)
+    }
+
+    /// Until its page is up, the question waits for the next start: the
+    /// changelog link, or a link opening in Tara, can close the sheet first.
+    private func notePendingDefaultPage() {
+        WhatsNewStore().setDefaultPagePending(page == .notes && offersDefaultBrowser)
+    }
+
+    private var holdsSecondPage: Bool { page == .notes && offersDefaultBrowser }
+
+    /// Debug builds started with `-whatsNewNotDefault` show the default-browser
+    /// page even where Tara is the default already.
+    private static var forcesDefaultBrowserPage: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-whatsNewNotDefault")
+        #else
+        false
+        #endif
     }
 
     // MARK: Notes
@@ -66,10 +92,11 @@ struct WhatsNewSheet: View {
                         .foregroundStyle(ink.opacity(0.58))
                 }
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(release.items) { item in
+                    ForEach(release.shownItems) { item in
                         row(item, ink: ink)
                     }
                 }
+                changelogLink(ink: ink)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,8 +125,27 @@ struct WhatsNewSheet: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 15)
-        .onboardingGlass(onboardingCardShape)
+        // Answers a touch like the glass buttons do, though it leads nowhere.
+        .onboardingGlass(onboardingCardShape, interactive: true)
         .accessibilityElement(children: .combine)
+    }
+
+    private func changelogLink(ink: Color) -> some View {
+        Link(destination: release.changelogURL) {
+            HStack(spacing: 5) {
+                Text("whats_new.changelog")
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .accessibilityHidden(true)
+            }
+            .zenFont(15, weight: .semibold, design: .rounded)
+            .foregroundStyle(ink)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressedButtonStyle())
+        .frame(maxWidth: .infinity)
+        .padding(.top, -12)
     }
 
     // MARK: Buttons

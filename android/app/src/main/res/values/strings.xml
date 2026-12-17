@@ -609,4 +609,5 @@
     <string name="whats_new_home_screen_detail">Keep a website next to your apps.</string>
     <string name="whats_new_https">HTTPS-only mode</string>
     <string name="whats_new_https_detail">Asks before opening a site that isn’t secure.</string>
+    <string name="whats_new_changelog">See full changelog</string>
 </resources>

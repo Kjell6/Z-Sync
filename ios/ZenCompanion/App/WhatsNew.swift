@@ -5,6 +5,8 @@ struct WhatsNewItem: Identifiable, Equatable {
     let symbol: String
     let title: String
     let detail: String
+    /// About the tips, which only iOS 18 and later offers (see `SupporterStore`).
+    var needsTips = false
 
     var id: String { title }
 }
@@ -22,7 +24,7 @@ struct WhatsNewRelease: Equatable {
     static let latest = WhatsNewRelease(
         version: "2.1",
         title: "What’s new in Tara",
-        subtitle: "Your tabs now reach your Home Screen, and private ones stay private.",
+        subtitle: "Tara can now be your default browser, with your passwords and passkeys.",
         items: [
             WhatsNewItem(
                 symbol: "square.grid.2x2",
@@ -30,22 +32,33 @@ struct WhatsNewRelease: Equatable {
                 detail: "Search, essentials and spaces on your Home Screen."
             ),
             WhatsNewItem(
-                symbol: "lock",
-                title: "Locked private tabs",
-                detail: "Only you can open them again."
+                symbol: "safari",
+                title: "Default browser",
+                detail: "Links from other apps now open in Tara."
             ),
             WhatsNewItem(
-                symbol: "plus.app",
-                title: "Add to Home Screen",
-                detail: "Keep a website next to your apps."
+                symbol: "key",
+                title: "Passwords and passkeys",
+                detail: "Your saved logins fill in, and passkeys sign you in."
             ),
             WhatsNewItem(
-                symbol: "checkmark.shield",
-                title: "HTTPS-only mode",
-                detail: "Asks before opening a site that isn’t secure."
+                symbol: "heart",
+                title: "App icons for supporters",
+                detail: "Leave a tip for Tara, and get eight new icons as a thank-you.",
+                needsTips: true
             ),
         ]
     )
+
+    /// The items this device can use.
+    @MainActor var shownItems: [WhatsNewItem] {
+        items.filter { !$0.needsTips || SupporterStore.isAvailable }
+    }
+
+    /// This release's notes on GitHub, every change and fix.
+    var changelogURL: URL {
+        URL(string: "https://github.com/Kjell6/Tara-Browser/releases/tag/v\(version)")!
+    }
 }
 
 /// Whether the notes still have to be shown. They come up once, at the first
@@ -92,6 +105,15 @@ struct WhatsNewStore {
     func markPresented() {
         guard !Self.isVersion(currentVersion, before: release.version) else { return }
         preferences.setString(release.version, PreferenceKeys.whatsNewShownVersion, scope: .standard)
+    }
+
+    /// The notes were seen, their default-browser page not yet.
+    var defaultPagePending: Bool {
+        preferences.bool(PreferenceKeys.whatsNewDefaultPagePending, scope: .standard)
+    }
+
+    func setDefaultPagePending(_ pending: Bool) {
+        preferences.setBool(pending, PreferenceKeys.whatsNewDefaultPagePending, scope: .standard)
     }
 
     private static func isVersion(_ version: String, before other: String) -> Bool {

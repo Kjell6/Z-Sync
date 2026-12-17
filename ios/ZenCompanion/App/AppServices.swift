@@ -76,6 +76,9 @@ enum PreferenceKeys {
     static let didCompleteBrowserOnboarding = "didCompleteBrowserOnboarding"
     /// The release whose What's New notes were shown last.
     static let whatsNewShownVersion = "whatsNewShownVersion"
+    /// What's New was left before its "Make Tara your default" page, by its
+    /// changelog link for one: the next plain start asks that alone.
+    static let whatsNewDefaultPagePending = "whatsNewDefaultPagePending"
 }
 
 enum PreferenceScope {

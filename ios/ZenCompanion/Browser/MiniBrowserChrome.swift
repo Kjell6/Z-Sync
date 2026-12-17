@@ -38,6 +38,9 @@ enum MiniBrowserChromeMetrics {
     /// (three quarters of it above and below): 36pt of pill becomes a 60pt
     /// target.
     static let minimizedHitOutset: CGFloat = 16
+    /// In minimal mode the dock's swipes start this far above its glass too:
+    /// the thumb reaches for where the top bar would be.
+    static let dockSwipeReach: CGFloat = 24
 
     /// The minimized pill sits lower than the full chrome, just above the
     /// home indicator: it reaches into the safe area, leaving the indicator
@@ -145,8 +148,8 @@ struct PagePullEnd {
 }
 
 /// What a drag on the chrome means: nothing yet, a sideways page switch, or a
-/// pull upwards to the pages. Pulling up belongs to the top bar only, so the
-/// dock passes `allowsUp: false` and an upwards drag means nothing there.
+/// pull upwards to the pages. The top bar reads both, and so does the dock in
+/// minimal mode, where it is the whole chrome.
 enum BrowserChromeDrag: Equatable {
     case none
     case sideways
@@ -244,6 +247,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var onSwipeStart: () -> Void = {}
     var onSwipeMove: (CGFloat) -> Void = { _ in }
     var onSwipeEnd: (PageSwipeEnd) -> Void = { _ in }
+    /// A pull up on the dock in minimal mode: the top bar's gesture to the
+    /// pages, with the page following the finger.
+    var onDockPullStart: () -> Void = {}
+    var onDockPullChange: (CGSize) -> Void = { _ in }
+    var onDockPullEnd: (PagePullEnd) -> Void = { _ in }
     /// A pull up on the menu sheet's address bar: the page follows the finger
     /// as from the top bar, with the sheet out of sight but still up.
     var onSheetPullStart: () -> Void = {}
@@ -295,6 +303,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// Where the finger was lost, so an interrupted swipe still settles.
     @GestureState private var dockFingerDown = false
     @State private var dockSwipeLetGo = false
+    /// A pull upwards on the dock is under way, and where it took over.
+    @State private var dockPulling = false
+    @State private var dockPullOrigin: CGSize = .zero
     /// The dock's width: the threshold for a committed swipe.
     @State private var dockWidth: CGFloat = 0
     /// The finger is dragging on the menu sheet's row, any way: the address
@@ -558,8 +569,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
             if hidesTopBar {
                 dockContent
                     // The gaps between the buttons must count too, or a swipe
-                    // that starts there never reaches the row's gesture.
-                    .contentShape(Rectangle())
+                    // that starts there never reaches the row's gesture; and
+                    // so must a strip above the glass, where the bar would be.
+                    .contentShape(TopReachingRectangle(
+                        reach: overviewShown ? 0 : MiniBrowserChromeMetrics.dockSwipeReach
+                    ))
                     .simultaneousGesture(dockSwipeGesture)
             } else {
                 dockContent
@@ -569,6 +583,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
             guard !down else {
                 dockSwipeLetGo = false
                 return
+            }
+            if dockPulling, !dockSwipeLetGo {
+                dockPulling = false
+                onDockPullEnd(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
             }
             guard dockSwiping, !dockSwipeLetGo else { return }
             dockSwiping = false
@@ -581,19 +599,33 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// that is itself still empty.
     private var offersNewPage: Bool { pages.neighbours.next == nil && model.pageURL != nil }
 
-    /// The top bar's sideways swipe, on the dock that stays still: only the
-    /// page follows the finger. Upwards stays the top bar's, so it means
-    /// nothing here.
+    /// The top bar's gestures, on the dock that stays still: sideways only
+    /// the page follows the finger; upwards the page is pulled to the pages.
     private var dockSwipeGesture: some Gesture {
         DragGesture(minimumDistance: BrowserChromeGestures.minimumDistance, coordinateSpace: .global)
             .updating($dockFingerDown) { _, down, _ in down = true }
             .onChanged { value in
-                if !dockSwiping {
-                    guard BrowserChromeGestures.classify(value.translation, allowsUp: false) == .sideways
-                    else { return }
-                    dockSwiping = true
-                    dockSwipeDirection = value.translation.width < 0 ? -1 : 1
-                    onSwipeStart()
+                if !dockSwiping, !dockPulling {
+                    // Over the overview the page is already on its card.
+                    switch BrowserChromeGestures.classify(value.translation, allowsUp: !overviewShown) {
+                    case .up:
+                        dockPulling = true
+                        dockPullOrigin = value.translation
+                        onDockPullStart()
+                    case .sideways:
+                        dockSwiping = true
+                        dockSwipeDirection = value.translation.width < 0 ? -1 : 1
+                        onSwipeStart()
+                    case .none:
+                        return
+                    }
+                }
+                if dockPulling {
+                    onDockPullChange(CGSize(
+                        width: value.translation.width - dockPullOrigin.width,
+                        height: value.translation.height - dockPullOrigin.height
+                    ))
+                    return
                 }
                 let width = value.translation.width
                 dockSwipeDirection = width < 0 ? -1 : 1
@@ -605,6 +637,21 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 onSwipeMove(width * (hasTarget ? 1 : 0.2))
             }
             .onEnded { value in
+                if dockPulling {
+                    dockSwipeLetGo = true
+                    // A beat later: the lifted finger must not count as a tap
+                    // on the button under it.
+                    DispatchQueue.main.async { dockPulling = false }
+                    onDockPullEnd(PagePullEnd(
+                        translation: CGSize(
+                            width: value.translation.width - dockPullOrigin.width,
+                            height: value.translation.height - dockPullOrigin.height
+                        ),
+                        velocity: value.velocity.height,
+                        cancelled: false
+                    ))
+                    return
+                }
                 guard dockSwiping else { return }
                 dockSwipeLetGo = true
                 let neighbours = pages.neighbours
@@ -1839,6 +1886,16 @@ struct CardPressStyle: ButtonStyle {
 private struct SuggestionPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+    }
+}
+
+/// A rectangle that reaches past its frame's top edge: a touch area that
+/// starts above the glass it belongs to.
+struct TopReachingRectangle: Shape {
+    let reach: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY - reach, width: rect.width, height: rect.height + reach))
     }
 }
 

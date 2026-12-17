@@ -160,7 +160,7 @@ struct SupporterPage: View {
             }
 
             HStack(spacing: 6) {
-                Text("One-time, as often as you like.")
+                Text("No subscription, just a one-off tip.")
                 if !store.isSupporter {
                     Text("·")
                     Button {

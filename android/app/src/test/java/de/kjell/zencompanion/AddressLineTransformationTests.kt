@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
 import de.kjell.zencompanion.ui.screens.AddressLineTransformation
 import de.kjell.zencompanion.ui.screens.withoutWrapPoints
+import de.kjell.zencompanion.ui.screens.wrapGluePositions
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -35,5 +36,12 @@ class AddressLineTransformationTests {
     @Test
     fun copiedTextLosesTheWrapPoints() {
         assertEquals("https://example.com/a", withoutWrapPoints("h\u2060ttps://\u2060example.com/a"))
+    }
+
+    @Test
+    fun glueGoesBetweenWholeCharactersOnly() {
+        // "a😀b c": the emoji is two UTF-16 units, the space ends the run.
+        assertEquals(listOf(1, 3), wrapGluePositions("a\uD83D\uDE00b c"))
+        assertEquals(listOf(1, 2), wrapGluePositions("a/b"))
     }
 }

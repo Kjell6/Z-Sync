@@ -4,6 +4,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectTapGestures
 import android.content.ClipData
+import java.text.BreakIterator
 import android.content.ClipboardManager
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -2552,10 +2553,17 @@ private fun ComposerBar(
             val manager = context.getSystemService(ClipboardManager::class.java)
             val listener = ClipboardManager.OnPrimaryClipChangedListener {
                 val clip = manager?.primaryClip ?: return@OnPrimaryClipChangedListener
-                val text = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+                val text = clip.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text
                 if (text == null || !text.contains(WrapPoint)) return@OnPrimaryClipChangedListener
+                // Only a copy out of this field: the text without the glue is
+                // part of what the field holds. Anything else is left alone.
+                val clean = withoutWrapPoints(text)
+                val field = fieldState.text.toString()
+                if (clean.isEmpty() || !field.contains(clean) || field.contains(WrapPoint)) {
+                    return@OnPrimaryClipChangedListener
+                }
                 val label = clip.description?.label ?: ""
-                manager.setPrimaryClip(ClipData.newPlainText(label, withoutWrapPoints(text)))
+                manager.setPrimaryClip(ClipData.newPlainText(label, clean))
             }
             manager?.addPrimaryClipChangedListener(listener)
             onDispose { manager?.removePrimaryClipChangedListener(listener) }
@@ -2679,13 +2687,33 @@ private const val WrapPoint = '\u2060'
  * changes: the field's text stays the address as typed.
  */
 internal val AddressWrapTransformation = OutputTransformation {
-    var index = length - 1
-    while (index > 0) {
-        if (!charAt(index).isWhitespace() && !charAt(index - 1).isWhitespace()) {
-            insert(index, WrapPoint.toString())
-        }
-        index--
+    // Every glue is its own tracked change, and tracking them costs more the
+    // more there are: a text far past any address keeps the usual breaks.
+    if (length > MaxGluedLength) return@OutputTransformation
+    for (index in wrapGluePositions(toString()).asReversed()) {
+        insert(index, WrapPoint.toString())
     }
+}
+
+/** Past this many characters the field wraps the usual way. */
+private const val MaxGluedLength = 2_000
+
+/**
+ * Where the glue goes: between two whole characters (never inside an emoji
+ * or a letter with its accent) when neither is a space.
+ */
+internal fun wrapGluePositions(text: String): List<Int> {
+    val positions = mutableListOf<Int>()
+    val characters = BreakIterator.getCharacterInstance()
+    characters.setText(text)
+    var boundary = characters.next()
+    while (boundary != BreakIterator.DONE && boundary < text.length) {
+        if (!text[boundary - 1].isWhitespace() && !text[boundary].isWhitespace()) {
+            positions.add(boundary)
+        }
+        boundary = characters.next()
+    }
+    return positions
 }
 
 /** Drops the wrap points from what the field copies or cuts. */

@@ -1786,6 +1786,11 @@ final class AddressFieldWrappingTests: XCTestCase {
         XCTAssertTrue(AddressTextView.allowsBreak(before: text.length, in: text))
     }
 
+    func testAnEmojiIsNoSpace() {
+        let text = "a😀b" as NSString
+        XCTAssertFalse(AddressTextView.allowsBreak(before: text.length - 1, in: text))
+    }
+
     func testPastedLineBreaksBecomeSpaces() {
         XCTAssertEqual(AddressTextView.singleLine("a\nb\r\nc"), "a b c")
     }

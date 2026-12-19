@@ -267,8 +267,11 @@ final class AddressTextView: UITextView, NSLayoutManagerDelegate {
     /// line then breaks at the line's last character.
     static func allowsBreak(before index: Int, in text: NSString) -> Bool {
         guard index > 0, index <= text.length else { return true }
-        let previous = text.character(at: index - 1)
-        return CharacterSet.whitespacesAndNewlines.contains(Unicode.Scalar(previous) ?? " ")
+        // The whole character before the boundary, so an emoji's second half
+        // never counts as a space.
+        let range = text.rangeOfComposedCharacterSequence(at: index - 1)
+        let previous = text.substring(with: range)
+        return !previous.isEmpty && previous.allSatisfy(\.isWhitespace)
     }
 
     func layoutManager(

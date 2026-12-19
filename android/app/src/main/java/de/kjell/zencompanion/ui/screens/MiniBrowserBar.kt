@@ -2036,18 +2036,18 @@ private fun LeaveBrowserButton(ink: Color, side: Dp = DockSide, iconSize: Dp = 2
 
 /**
  * The overview's controls, drawn exactly where the browser's dock has its own.
- * A long press on the plus closes everything. With the spaces behind the
+ * A long press on the archive closes everything. With the spaces behind the
  * browser the row ends on them, where a browser without one ends on its close.
  */
 @Composable
 internal fun OverviewDock(
     onNewPage: () -> Unit,
     onOpenHistory: () -> Unit,
-    onPlusLongPress: () -> Unit,
+    onArchiveLongPress: () -> Unit,
     onLeave: () -> Unit,
     /** The spaces lie behind the browser: the way out goes to them. */
     leavesToSpaces: Boolean = false,
-    plusMenu: @Composable () -> Unit,
+    archiveMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     /**
      * 0 the overview's own dock, 1 the page's: sizes and glyphs morph between
@@ -2071,26 +2071,19 @@ internal fun OverviewDock(
     val side = lerp(DockSide, PageDockSide, p)
     val glyph = lerp(24.dp, PageDockIcon, p)
 
-    /** A tap opens a new page, a long press closes everything. */
+    /** A tap opens a new page. */
     val plus: @Composable () -> Unit = {
-        Box {
-            DockButton(
-                icon = Icons.Outlined.Add,
-                description = stringResource(R.string.kept_new_page),
-                tint = zen.ink,
-                onLongClick = onPlusLongPress,
-                // The same label the custom action carries: a long press is
-                // invisible to TalkBack, so the action has to be listed.
-                onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                width = lerp(OverviewPlusWidth, PagePlusWidth, p),
-                height = lerp(OverviewPlusHeight, PagePlusHeight, p),
-                iconSize = glyph,
-                container = fill,
-                emphasized = true,
-                onClick = onNewPage,
-            )
-            plusMenu()
-        }
+        DockButton(
+            icon = Icons.Outlined.Add,
+            description = stringResource(R.string.kept_new_page),
+            tint = zen.ink,
+            width = lerp(OverviewPlusWidth, PagePlusWidth, p),
+            height = lerp(OverviewPlusHeight, PagePlusHeight, p),
+            iconSize = glyph,
+            container = fill,
+            emphasized = true,
+            onClick = onNewPage,
+        )
     }
 
     // Morphing into the page's dock, the buttons look like the page's but
@@ -2109,32 +2102,44 @@ internal fun OverviewDock(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DockButton(
-            icon = Icons.Outlined.Inventory2,
-            description = stringResource(R.string.archive_title),
-            tint = zen.ink,
-            width = side,
-            height = side,
-            container = fill,
-            onClick = onOpenHistory,
-            face = { color ->
-                Box(contentAlignment = Alignment.Center) {
-                    if (p < 1f) {
-                        Icon(
-                            Icons.Outlined.Inventory2,
-                            contentDescription = null,
-                            tint = color,
-                            modifier = Modifier.size(glyph).graphicsLayer { alpha = 1f - p },
-                        )
-                    }
-                    if (p > 0f) {
-                        Box(Modifier.graphicsLayer { alpha = p }) {
-                            PageCountBadge(count = pageCount, color = color, small = true)
+        // A tap opens the archive, a long press closes everything.
+        Box {
+            DockButton(
+                icon = Icons.Outlined.Inventory2,
+                description = stringResource(R.string.archive_title),
+                tint = zen.ink,
+                width = side,
+                height = side,
+                container = fill,
+                onClick = onOpenHistory,
+                // With no pages there is nothing to close: no long press and
+                // no TalkBack action.
+                onLongClick = if (pageCount > 0) onArchiveLongPress else null,
+                longPressStyle = true,
+                // The same label the custom action carries: a long press is
+                // invisible to TalkBack, so the action has to be listed.
+                onLongClickLabel = stringResource(R.string.kept_close_all_label),
+                face = { color ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (p < 1f) {
+                            Icon(
+                                Icons.Outlined.Inventory2,
+                                // The face takes the icon's place, so it carries the label.
+                                contentDescription = stringResource(R.string.archive_title),
+                                tint = color,
+                                modifier = Modifier.size(glyph).graphicsLayer { alpha = 1f - p },
+                            )
+                        }
+                        if (p > 0f) {
+                            Box(Modifier.graphicsLayer { alpha = p }) {
+                                PageCountBadge(count = pageCount, color = color, small = true)
+                            }
                         }
                     }
-                }
-            },
-        )
+                },
+            )
+            archiveMenu()
+        }
         Spacer(Modifier.weight(1f))
         if (leavesToSpaces) {
             // The spaces lie behind the browser: only three buttons, the plus
@@ -2227,9 +2232,14 @@ internal fun DockButton(
     iconSize: Dp = 24.dp,
     /** A fill of its own instead of the chrome's (the overview's dock morphing). */
     container: Color? = null,
+    /**
+     * The press look of a button with a long press, also while that long
+     * press is off for now: the look does not switch as it comes and goes.
+     */
+    longPressStyle: Boolean = onLongClick != null,
 ) {
     val glow = LocalBarGlow.current
-    if (onLongClick == null && glow == null) {
+    if (!longPressStyle && glow == null) {
         FilledTonalIconButton(
             onClick = onClick,
             modifier = modifier.size(width, height),

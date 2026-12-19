@@ -482,7 +482,7 @@ fun MiniBrowserScreen(
     /** A card's page being sent to another device, address and title. */
     var cardSendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmCloseAll by remember { mutableStateOf(false) }
-    var plusMenuOpen by remember { mutableStateOf(false) }
+    var archiveMenuOpen by remember { mutableStateOf(false) }
     /** The card the page stands in for; it shows once the page lands. */
     var hiddenCardId by remember { mutableStateOf<String?>(null) }
     var expandingCardId by remember { mutableStateOf<String?>(null) }
@@ -1260,7 +1260,7 @@ fun MiniBrowserScreen(
                     .graphicsLayer { alpha = dockAlpha },
                 onOpenHistory = { historyVisible = true },
                 onNewPage = ::openNewPage,
-                onPlusLongPress = { if (openPages.isNotEmpty()) plusMenuOpen = true },
+                onArchiveLongPress = { if (openPages.isNotEmpty()) archiveMenuOpen = true },
                 onLeave = {
                     when {
                         // The spaces lie behind the browser: the way out goes to them.
@@ -1274,8 +1274,8 @@ fun MiniBrowserScreen(
                     }
                 },
                 leavesToSpaces = drawer != null,
-                plusMenu = {
-                    ZenMenu(expanded = plusMenuOpen, onDismissRequest = { plusMenuOpen = false }) {
+                archiveMenu = {
+                    ZenMenu(expanded = archiveMenuOpen, onDismissRequest = { archiveMenuOpen = false }) {
                         ZenMenuGroup(index = 0, count = 1) {
                             ZenMenuItem(
                                 text = {
@@ -1285,7 +1285,7 @@ fun MiniBrowserScreen(
                                     )
                                 },
                                 onClick = {
-                                    plusMenuOpen = false
+                                    archiveMenuOpen = false
                                     confirmCloseAll = true
                                 },
                                 index = 0,

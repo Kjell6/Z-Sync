@@ -1356,6 +1356,17 @@
         }
       }
     },
+    "browser.search_for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search for \"%@\""
+          }
+        }
+      }
+    },
     "browser.search_placeholder": {
       "extractionState": "manual",
       "localizations": {

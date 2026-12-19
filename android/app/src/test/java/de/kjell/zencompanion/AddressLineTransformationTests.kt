@@ -1,0 +1,39 @@
+package de.kjell.zencompanion
+
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.text.TextRange
+import de.kjell.zencompanion.ui.screens.AddressLineTransformation
+import de.kjell.zencompanion.ui.screens.withoutWrapPoints
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The address wraps onto more lines, but stays one line of text. */
+class AddressLineTransformationTests {
+    private fun paste(text: String): TextFieldState {
+        val state = TextFieldState("")
+        state.edit {
+            replace(0, length, text)
+            selection = TextRange(length)
+            with(AddressLineTransformation) { transformInput() }
+        }
+        return state
+    }
+
+    @Test
+    fun pastedLineBreaksBecomeSpaces() {
+        val state = paste("https://example.com/\nnext\r\nline\r")
+        assertEquals("https://example.com/ next  line ", state.text.toString())
+        assertEquals(TextRange(state.text.length), state.selection)
+    }
+
+    @Test
+    fun textWithoutBreaksIsLeftAlone() {
+        val state = paste("a long search that wraps onto a second line")
+        assertEquals("a long search that wraps onto a second line", state.text.toString())
+    }
+
+    @Test
+    fun copiedTextLosesTheWrapPoints() {
+        assertEquals("https://example.com/a", withoutWrapPoints("h\u2060ttps://\u2060example.com/a"))
+    }
+}

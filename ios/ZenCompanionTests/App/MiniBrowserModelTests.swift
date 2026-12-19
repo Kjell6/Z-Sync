@@ -1770,3 +1770,28 @@ private final class FakeWebView: WKWebView {
         return nil
     }
 }
+
+/// The address field wraps a long address, but keeps it one line of text.
+@MainActor
+final class AddressFieldWrappingTests: XCTestCase {
+    func testALineMayOnlyEndAtASpace() {
+        let text = "https://m.youtube.com/watch?v=x30_deipx-w " as NSString
+        XCTAssertTrue(AddressTextView.allowsBreak(before: 0, in: text))
+        // Not after the "?", the "-" or the "/": the address runs on.
+        let question = text.range(of: "?").location
+        XCTAssertFalse(AddressTextView.allowsBreak(before: question + 1, in: text))
+        let dash = text.range(of: "-").location
+        XCTAssertFalse(AddressTextView.allowsBreak(before: dash + 1, in: text))
+        // After the trailing space it may.
+        XCTAssertTrue(AddressTextView.allowsBreak(before: text.length, in: text))
+    }
+
+    func testPastedLineBreaksBecomeSpaces() {
+        XCTAssertEqual(AddressTextView.singleLine("a\nb\r\nc"), "a b c")
+    }
+
+    func testTypedSearchSuggestionReadsAsText() {
+        let row = AddressSuggestion.typed("tara browser", isAddress: false)
+        XCTAssertEqual(row.text, "Search for \"tara browser\"")
+    }
+}

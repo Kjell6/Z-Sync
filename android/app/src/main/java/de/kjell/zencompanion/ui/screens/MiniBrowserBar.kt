@@ -3,6 +3,9 @@ package de.kjell.zencompanion.ui.screens
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectTapGestures
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -67,6 +70,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -150,6 +156,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlin.math.abs
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -164,6 +171,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -229,6 +238,13 @@ private val BarHeight = 38.dp
 private val PageDockSide = 40.dp
 /** The search field keeps M3's full 48: it is typed into, not glanced at. */
 private val ComposerHeight = 48.dp
+/** A long address wraps instead of scrolling sideways, up to this many lines;
+ *  past them the field scrolls inside itself. */
+private const val ComposerMaxLines = 5
+/** The field's ends stay round as it grows: one line still looks like the pill. */
+private val ComposerShape = RoundedCornerShape(ComposerHeight / 2)
+/** Air above and below the text once it runs to more than one line. */
+private val ComposerTextPadding = 12.dp
 /** Glyphs in the page's slimmer rows: smaller than M3's 24, so they keep the
  *  air around them that the full-size buttons give theirs. */
 private val PageDockIcon = 20.dp
@@ -2503,9 +2519,11 @@ private fun ComposerBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pane(DockShape, barColor, onGlass = true)
+            .pane(ComposerShape, barColor, onGlass = true)
             .padding(horizontal = 6.dp)
-            .height(ComposerHeight),
+            .heightIn(min = ComposerHeight),
+        // The buttons stay in the middle of the field, however many lines the
+        // address runs to.
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left: leave the field. Android browsers put the way back here, and
@@ -2525,10 +2543,38 @@ private fun ComposerBar(
                 modifier = Modifier.size(18.dp),
             )
         }
+        // The glue drawn into an address is not part of it: what is copied or
+        // cut is the address as typed. Compose copies the text it draws, and
+        // takes no stand-in clipboard, so a copy that carries the glue is put
+        // back without it while the field is open.
+        val context = LocalContext.current
+        DisposableEffect(context) {
+            val manager = context.getSystemService(ClipboardManager::class.java)
+            val listener = ClipboardManager.OnPrimaryClipChangedListener {
+                val clip = manager?.primaryClip ?: return@OnPrimaryClipChangedListener
+                val text = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+                if (text == null || !text.contains(WrapPoint)) return@OnPrimaryClipChangedListener
+                val label = clip.description?.label ?: ""
+                manager.setPrimaryClip(ClipData.newPlainText(label, withoutWrapPoints(text)))
+            }
+            manager?.addPrimaryClipChangedListener(listener)
+            onDispose { manager?.removePrimaryClipChangedListener(listener) }
+        }
         BasicTextField(
             state = fieldState,
-            lineLimits = TextFieldLineLimits.SingleLine,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = zen.ink),
+            // A long address wraps onto more lines, so all of it can be read.
+            // It is still one line of text: Enter is Go, and line breaks that
+            // come in with pasted or dictated text become spaces.
+            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = ComposerMaxLines),
+            inputTransformation = AddressLineTransformation,
+            outputTransformation = AddressWrapTransformation,
+            // Lines are filled one after the other, never balanced, and a long
+            // run is never split with a hyphen.
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = zen.ink,
+                lineBreak = LineBreak.Simple,
+                hyphens = Hyphens.None,
+            ),
             cursorBrush = SolidColor(zen.ink),
             keyboardOptions = KeyboardOptions(
                 imeAction = ImeAction.Go,
@@ -2538,6 +2584,7 @@ private fun ComposerBar(
             onKeyboardAction = { onSubmitAddress(fieldState.text.toString()) },
             modifier = Modifier
                 .weight(1f)
+                .padding(vertical = ComposerTextPadding)
                 .focusRequester(focusRequester)
                 // Enter on a hardware keyboard means the same Go a soft
                 // keyboard sends. It arrives as a key, so it is answered here
@@ -2605,6 +2652,45 @@ private fun ComposerBar(
         }
     }
 }
+
+/**
+ * The address is one line of text even when it wraps: line breaks that arrive
+ * with pasted or dictated text become spaces, the way a single-line field
+ * takes them. Enter itself never gets here; it is Go.
+ */
+internal val AddressLineTransformation = InputTransformation {
+    // One space for each break character, so the text keeps its length and
+    // the caret and selection stay where they are.
+    for (index in 0 until length) {
+        val char = charAt(index)
+        if (char == '\n' || char == '\r') replace(index, index + 1, " ")
+    }
+}
+
+/** Glue that takes no space: no line may break where it stands. */
+private const val WrapPoint = '\u2060'
+
+/**
+ * How the address wraps on screen. A line may only end at a space: everything
+ * between two spaces (a URL, a long run of letters) runs to the end of the
+ * line and goes on with the next character, instead of breaking early at its
+ * slashes, dashes and question marks and leaving the line short. A run longer
+ * than a line then breaks at the line's last character. Only the drawing
+ * changes: the field's text stays the address as typed.
+ */
+internal val AddressWrapTransformation = OutputTransformation {
+    var index = length - 1
+    while (index > 0) {
+        if (!charAt(index).isWhitespace() && !charAt(index - 1).isWhitespace()) {
+            insert(index, WrapPoint.toString())
+        }
+        index--
+    }
+}
+
+/** Drops the wrap points from what the field copies or cuts. */
+internal fun withoutWrapPoints(text: CharSequence): String = text.toString().replace(WrapPoint.toString(), "")
+
 
 /**
  * Open eyes for a normal page; lowered lids once it is private. The field is

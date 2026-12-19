@@ -46,6 +46,26 @@ extension View {
         }
     }
 
+    /// The capsule's glass for the address field, which grows with a long
+    /// address: its ends keep the bar's round, so one line is the pill as it
+    /// was and more lines make a rounded card of the same look.
+    @ViewBuilder
+    func floatingGlassField() -> some View {
+        let shape = RoundedRectangle(cornerRadius: MiniBrowserChromeMetrics.navBarHeight / 2, style: .continuous)
+        if #available(iOS 26.0, *) {
+            self
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
+                .shadow(color: .black.opacity(0.20), radius: 16, y: 6)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        }
+    }
+
     /// The same floating glass on any shape, for a surface that is not a pill.
     /// The caller brings its own shadow, so a card keeps the one it had.
     @ViewBuilder

@@ -3,9 +3,12 @@ package de.kjell.zencompanion
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
 import de.kjell.zencompanion.ui.screens.AddressLineTransformation
+import de.kjell.zencompanion.ui.screens.RecentFieldText
 import de.kjell.zencompanion.ui.screens.withoutWrapPoints
 import de.kjell.zencompanion.ui.screens.wrapGluePositions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The address wraps onto more lines, but stays one line of text. */
@@ -43,5 +46,16 @@ class AddressLineTransformationTests {
         // "a😀b c": the emoji is two UTF-16 units, the space ends the run.
         assertEquals(listOf(1, 3), wrapGluePositions("a\uD83D\uDE00b c"))
         assertEquals(listOf(1, 2), wrapGluePositions("a/b"))
+    }
+
+    @Test
+    fun aCutCopyIsStillTheFieldsOwn() {
+        val recent = RecentFieldText()
+        recent.update("abc")
+        recent.update("")
+        // Cut took all of "abc" out before the clipboard heard of it.
+        assertTrue(recent.holds("abc", now = ""))
+        assertFalse(recent.holds("xyz", now = ""))
+        assertFalse(recent.holds("", now = ""))
     }
 }

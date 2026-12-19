@@ -2501,6 +2501,9 @@ private fun ComposerBar(
         }
         synced = incoming
     }
+    // The field's text now and just before its last change: a Cut takes the
+    // text out of the field before its copy reaches the clipboard.
+    val recentText = remember { RecentFieldText() }
     LaunchedEffect(fieldState) {
         snapshotFlow {
             TextFieldValue(
@@ -2509,6 +2512,7 @@ private fun ComposerBar(
                 composition = fieldState.composition,
             )
         }.collect { value ->
+            recentText.update(value.text)
             if (value != synced) {
                 synced = value
                 published.addLast(value)
@@ -2558,8 +2562,7 @@ private fun ComposerBar(
                 // Only a copy out of this field: the text without the glue is
                 // part of what the field holds. Anything else is left alone.
                 val clean = withoutWrapPoints(text)
-                val field = fieldState.text.toString()
-                if (clean.isEmpty() || !field.contains(clean) || field.contains(WrapPoint)) {
+                if (!recentText.holds(clean, fieldState.text.toString())) {
                     return@OnPrimaryClipChangedListener
                 }
                 val label = clip.description?.label ?: ""
@@ -2714,6 +2717,24 @@ internal fun wrapGluePositions(text: String): List<Int> {
         boundary = characters.next()
     }
     return positions
+}
+
+/** The field's text now and before its last change, for the copy cleanup. */
+internal class RecentFieldText {
+    private var current = ""
+    private var previous = ""
+
+    fun update(text: String) {
+        if (text == current) return
+        previous = current
+        current = text
+    }
+
+    /** Whether [clean] is part of what the field holds or just held. */
+    fun holds(clean: String, now: String): Boolean {
+        if (clean.isEmpty()) return false
+        return listOf(now, current, previous).any { !it.contains(WrapPoint) && it.contains(clean) }
+    }
 }
 
 /** Drops the wrap points from what the field copies or cuts. */

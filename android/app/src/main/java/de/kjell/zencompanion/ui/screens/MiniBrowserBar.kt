@@ -2112,7 +2112,10 @@ internal fun OverviewDock(
                 height = side,
                 container = fill,
                 onClick = onOpenHistory,
-                onLongClick = onArchiveLongPress,
+                // With no pages there is nothing to close: no long press and
+                // no TalkBack action.
+                onLongClick = if (pageCount > 0) onArchiveLongPress else null,
+                longPressStyle = true,
                 // The same label the custom action carries: a long press is
                 // invisible to TalkBack, so the action has to be listed.
                 onLongClickLabel = stringResource(R.string.kept_close_all_label),
@@ -2121,7 +2124,8 @@ internal fun OverviewDock(
                         if (p < 1f) {
                             Icon(
                                 Icons.Outlined.Inventory2,
-                                contentDescription = null,
+                                // The face takes the icon's place, so it carries the label.
+                                contentDescription = stringResource(R.string.archive_title),
                                 tint = color,
                                 modifier = Modifier.size(glyph).graphicsLayer { alpha = 1f - p },
                             )
@@ -2228,9 +2232,14 @@ internal fun DockButton(
     iconSize: Dp = 24.dp,
     /** A fill of its own instead of the chrome's (the overview's dock morphing). */
     container: Color? = null,
+    /**
+     * The press look of a button with a long press, also while that long
+     * press is off for now: the look does not switch as it comes and goes.
+     */
+    longPressStyle: Boolean = onLongClick != null,
 ) {
     val glow = LocalBarGlow.current
-    if (onLongClick == null && glow == null) {
+    if (!longPressStyle && glow == null) {
         FilledTonalIconButton(
             onClick = onClick,
             modifier = modifier.size(width, height),

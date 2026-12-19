@@ -552,12 +552,13 @@ struct DockMenuButton: UIViewRepresentable {
         // Replacing the action keeps the button; only its closure changes.
         button.removeAction(identifiedBy: .init("dock.tap"), for: .primaryActionTriggered)
         button.addAction(UIAction(identifier: .init("dock.tap")) { _ in tap() }, for: .primaryActionTriggered)
-        button.menu = UIMenu(children: [
+        // Off, a hold opens nothing at all rather than a menu of one dead item.
+        button.menu = menuEnabled ? UIMenu(children: [
             UIAction(
                 title: menuTitle,
                 image: UIImage(systemName: menuImage),
-                attributes: menuEnabled ? .destructive : [.destructive, .disabled]
+                attributes: .destructive
             ) { _ in menuAction() },
-        ])
+        ]) : nil
     }
 }

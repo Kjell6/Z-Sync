@@ -505,3 +505,59 @@ extension Color {
         self.init(red: r / 255.0, green: g / 255.0, blue: b / 255.0, opacity: a)
     }
 }
+
+/// A dock button with a long-press menu, as UIKit's own `UIButton` with a
+/// menu (Safari's tab button): a tap is its action, a hold opens the menu with
+/// the system's timing and haptic. SwiftUI's `Menu` with a primary action sat
+/// behind the dock's swipe gesture: it took too long and gave no haptic.
+struct DockMenuButton: UIViewRepresentable {
+    var systemImage: String
+    var pointSize: CGFloat
+    var ink: Color
+    var accessibilityLabel: String
+    var menuTitle: String
+    var menuImage: String
+    var menuEnabled: Bool
+    var onTap: () -> Void
+    var onMenuAction: () -> Void
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(configuration: .plain())
+        button.showsMenuAsPrimaryAction = false
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.setContentHuggingPriority(.defaultLow, for: .vertical)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        update(button)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        update(button)
+    }
+
+    private func update(_ button: UIButton) {
+        var configuration = button.configuration ?? .plain()
+        configuration.image = UIImage(systemName: systemImage)
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+            pointSize: pointSize, weight: .semibold
+        )
+        configuration.baseForegroundColor = UIColor(ink)
+        configuration.contentInsets = .zero
+        button.configuration = configuration
+        button.accessibilityLabel = accessibilityLabel
+
+        let tap = onTap
+        let menuAction = onMenuAction
+        // Replacing the action keeps the button; only its closure changes.
+        button.removeAction(identifiedBy: .init("dock.tap"), for: .primaryActionTriggered)
+        button.addAction(UIAction(identifier: .init("dock.tap")) { _ in tap() }, for: .primaryActionTriggered)
+        button.menu = UIMenu(children: [
+            UIAction(
+                title: menuTitle,
+                image: UIImage(systemName: menuImage),
+                attributes: menuEnabled ? .destructive : [.destructive, .disabled]
+            ) { _ in menuAction() },
+        ])
+    }
+}

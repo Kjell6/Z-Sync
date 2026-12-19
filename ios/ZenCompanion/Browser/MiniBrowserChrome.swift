@@ -779,40 +779,34 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .buttonStyle(GlassPressStyle())
             .accessibilityLabel(Text("browser.page_count \(count)"))
         } overview: {
-            Button(action: dockTap(onOpenHistory)) {
-                Image(systemName: "archivebox")
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundStyle(ink)
-                    .frame(width: controlSide, height: controlSide)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(GlassPressStyle())
-            .accessibilityLabel(Text("archive.title"))
+            // A tap opens the archive, a long press closes everything.
+            DockMenuButton(
+                systemImage: "archivebox",
+                pointSize: glyphSize,
+                ink: ink,
+                accessibilityLabel: String(localized: "archive.title"),
+                menuTitle: String(localized: "kept.close_all"),
+                menuImage: "xmark",
+                menuEnabled: !pages.pages.isEmpty,
+                onTap: dockTap(onOpenHistory),
+                onMenuAction: onCloseAll
+            )
+            .frame(width: controlSide, height: controlSide)
         }
         .floatingGlassCapsule()
     }
 
     /// A new page, the middle of the dock: a wide capsule, on a page and over
-    /// the overview alike. A long press closes everything.
+    /// the overview alike.
     private var newPageButton: some View {
-        Menu {
-            Button(role: .destructive, action: onCloseAll) {
-                Label {
-                    Text("kept.close_all")
-                } icon: {
-                    Image(systemName: "xmark")
-                }
-            }
-            .disabled(pages.pages.isEmpty)
-        } label: {
+        Button(action: dockTap(onNewPage)) {
             Image(systemName: "plus")
                 .font(.system(size: overviewShown ? 20 : 19, weight: .semibold))
                 .foregroundStyle(ink)
                 .frame(width: overviewShown ? 100 : 92, height: overviewShown ? 46 : 42)
                 .contentShape(Capsule())
-        } primaryAction: {
-            dockTap(onNewPage)()
         }
+        .buttonStyle(GlassPressStyle())
         .accessibilityLabel(Text("kept.new_page"))
     }
 

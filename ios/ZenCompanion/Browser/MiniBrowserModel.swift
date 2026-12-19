@@ -594,7 +594,7 @@ struct AddressSuggestion: Identifiable, Equatable {
         }
         return AddressSuggestion(
             visit: nil,
-            text: String(localized: "browser.error.search_for \(text)"),
+            text: String(localized: "browser.search_for \(text)"),
             submit: text,
             symbol: "magnifyingglass"
         )

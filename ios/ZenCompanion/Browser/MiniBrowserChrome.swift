@@ -2436,10 +2436,13 @@ struct MiniBrowserTopBar: View {
         if addressEditing {
             // Safari's editing state: the field is one capsule and the close
             // control is its own circle beside it, not a glyph inside the field.
+            // A long address grows the field, and the close control grows
+            // with it, from the circle to an upright pill of the same height.
             HStack(spacing: 8) {
                 editor
                 closeCircle
             }
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             BrowserNavigationBar(
                 canGoBack: canGoBack,
@@ -2730,6 +2733,8 @@ struct MiniBrowserTopBar: View {
     }
 
     private var editor: some View {
+        // The clear button stays in the middle of the field, however many
+        // lines the address runs to.
         HStack(spacing: 0) {
             NativeAddressField(
                 text: Binding(get: { model.addressText }, set: { model.addressText = $0 }),
@@ -2756,8 +2761,8 @@ struct MiniBrowserTopBar: View {
         // button fills the pill's end, so the target stays large without the
         // air that made the right side look wider.
         .padding(.trailing, 2)
-        .frame(height: barHeight)
-        .floatingGlassCapsule()
+        .frame(minHeight: barHeight)
+        .floatingGlassField()
         .accessibilityLabel(Text("browser.search_placeholder"))
         .onAppear {
             // The field is created before it can become first responder.
@@ -2821,7 +2826,7 @@ struct MiniBrowserTopBar: View {
 
     /// The way out of editing. Safari keeps it outside the field, as a circle.
     private var closeCircle: some View {
-        AddressCloseCircle(ink: ink, action: onCancel)
+        AddressCloseCircle(ink: ink, stretches: true, action: onCancel)
     }
 }
 
